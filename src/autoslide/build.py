@@ -1,0 +1,263 @@
+"""Dựng slide mới từ template theo kế hoạch: chữ, notes, chia slide, slide section."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from pptx.enum.text import MSO_AUTO_SIZE
+from pptx.util import Pt
+
+from .build_media import content_area
+from .fit import split_to_fit
+from .model import Block, LayoutInfo, Paragraph, PlaceholderInfo, Run, SlidePlan, SourceSlide
+from .template import blank_from_template, read_layouts
+from .verify import normalize
+
+if TYPE_CHECKING:
+    from .build_media import MediaPlacer
+
+MEDIA_KINDS = ("picture", "table", "group", "chart", "other")
+OVERFLOW_MSG = "Có đoạn quá dài, không chia nhỏ hơn được — cần xem lại"
+NO_MEDIA_MSG = "Chưa chép được hình/bảng sang slide mới"
+HANDMADE_MSG = "Hình/biểu đồ vẽ tay được chép nguyên — nên xem lại"
+
+
+@dataclass
+class BuiltSlide:
+    source_no: int
+    layout_index: int
+    part: int
+    parts: int
+    overflow_flag: bool = False
+
+
+@dataclass
+class BuildResult:
+    slides: list[BuiltSlide] = field(default_factory=list)
+    dropped_texts: set[str] = field(default_factory=set)
+    section_slides: list[int] = field(default_factory=list)
+    flagged: list[tuple[int, str]] = field(default_factory=list)
+    split_pieces: dict[str, list[str]] = field(default_factory=dict)
+
+
+# ---------- ghi chữ ----------
+
+def _no_autofit(tf) -> None:
+    """Tắt mọi kiểu tự co chữ (ghi đè cả autofit kế thừa từ layout)."""
+    tf.auto_size = MSO_AUTO_SIZE.NONE
+
+
+def write_paragraphs(tf, paras: list[Paragraph], size_pt: float | None = None) -> None:
+    tf.clear()
+    _no_autofit(tf)
+    for i, para in enumerate(paras):
+        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        p.level = para.level
+        for run in para.runs:
+            r = p.add_run()
+            r.text = run.text
+            f = r.font
+            if run.bold is not None:
+                f.bold = run.bold
+            if run.italic is not None:
+                f.italic = run.italic
+            if run.underline is not None:
+                f.underline = run.underline
+            if run.baseline is not None:
+                r._r.get_or_add_rPr().set("baseline", str(run.baseline))
+            if size_pt:
+                f.size = Pt(size_pt)
+
+
+def _append_suffix(paras: list[Paragraph], suffix: str) -> list[Paragraph]:
+    if not paras:
+        return paras
+    last = paras[-1]
+    return paras[:-1] + [Paragraph(runs=last.runs + [Run(suffix)], level=last.level)]
+
+
+# ---------- chia trang ----------
+
+def _record_pieces(orig: list[Paragraph], pages: list[list[Paragraph]], into: dict) -> None:
+    flat = [p for page in pages for p in page]
+    i = 0
+    for p in orig:
+        acc, pieces = "", []
+        while i < len(flat) and len(acc) < len(p.text):
+            acc += flat[i].text
+            pieces.append(flat[i].text)
+            i += 1
+        if len(pieces) > 1:
+            into[normalize(p.text)] = pieces
+
+
+def _paginate(groups: dict[int, list[Paragraph]], phs: dict[int, PlaceholderInfo],
+              result: BuildResult, no: int) -> tuple[list[dict[int, list[Paragraph]]], bool]:
+    """Chia nội dung từng placeholder body; trang k của slide lấy trang k của mỗi placeholder."""
+    paged: dict[int, list[list[Paragraph]]] = {}
+    overflow = False
+    for idx, paras in groups.items():
+        ph = phs[idx]
+        if ph.kind != "body":
+            paged[idx] = [paras]
+            continue
+        pages, over = split_to_fit(paras, ph)
+        overflow |= over
+        _record_pieces(paras, pages, result.split_pieces)
+        paged[idx] = pages
+    n = max((len(v) for v in paged.values()), default=1)
+    return [{idx: (v[k] if k < len(v) else []) for idx, v in paged.items()} for k in range(n)], overflow
+
+
+# ---------- dựng ----------
+
+def _ph_shape(slide, idx: int):
+    for ph in slide.placeholders:
+        if ph.placeholder_format.idx == idx:
+            return ph
+    return None
+
+
+def _remove_unused(slide, used: set[int]) -> None:
+    for ph in list(slide.placeholders):
+        if ph.placeholder_format.idx not in used:
+            ph._element.getparent().remove(ph._element)
+
+
+def _add_free_text(slide, paras: list[Paragraph], area, y_from_bottom: int, size_pt: float):
+    l, t, w, h = area
+    height = int(Pt(size_pt * 1.6)) * max(1, len(paras))
+    tb = slide.shapes.add_textbox(l, t + h - y_from_bottom - height, w, height)
+    tb.text_frame.word_wrap = True
+    write_paragraphs(tb.text_frame, paras, size_pt=size_pt)
+    return height
+
+
+def _write_notes(slide, paras: list[Paragraph]) -> None:
+    tf = slide.notes_slide.notes_text_frame
+    write_paragraphs(tf, paras)
+
+
+def _title_ph(layout: LayoutInfo) -> PlaceholderInfo | None:
+    return next((p for p in layout.placeholders if p.kind == "title"), None) or \
+        next((p for p in layout.placeholders if p.kind == "body"), None)
+
+
+def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan], out: Path, *,
+               texts: dict[str, list[Paragraph]] | None = None,
+               notes: dict[int, list[Paragraph]] | None = None,
+               cont_suffix: str = " (tiếp)", section_layout: int | None = None,
+               media: "MediaPlacer | None" = None) -> BuildResult:
+    texts = texts or {}
+    notes = notes or {}
+    layouts = read_layouts(template)
+    prs = blank_from_template(template)
+    result = BuildResult()
+    prev_label: str | None = None
+
+    for src, plan in zip(source, plans):
+        blocks: dict[str, Block] = {b.id: b for b in src.blocks}
+        roles = {r.block_id: r.role for r in plan.roles}
+        paras_of = lambda bid: texts.get(bid, blocks[bid].paragraphs)  # noqa: E731
+        layout = layouts[plan.layout_index]
+        phs = {p.idx: p for p in layout.placeholders}
+        area = content_area(layout, prs.slide_width, prs.slide_height)
+        body_pt = next((p.font_pt for p in layout.placeholders if p.kind == "body"), 18.0)
+
+        for bid, role in roles.items():
+            if role == "footer" and bid in blocks:
+                result.dropped_texts |= {p.text for p in blocks[bid].paragraphs}
+
+        # slide section khi đổi chương
+        labels = [bid for bid, r in roles.items() if r == "section_label" and bid in blocks]
+        label_paras = [p for bid in labels for p in paras_of(bid)]
+        label = " ".join(p.text for p in label_paras) or None
+        placed_ids = {pl.block_id for pl in plan.placements}
+        unplaced_labels: list[Paragraph] = []
+        if label:
+            if section_layout is not None:
+                if label != prev_label:
+                    sec_layout = layouts[section_layout]
+                    s = prs.slides.add_slide(prs.slide_layouts[section_layout])
+                    tph = _title_ph(sec_layout)
+                    write_paragraphs(_ph_shape(s, tph.idx).text_frame, label_paras)
+                    _remove_unused(s, {tph.idx})
+                    result.section_slides.append(len(prs.slides))
+            elif not (set(labels) & placed_ids):
+                unplaced_labels = label_paras
+            prev_label = label
+
+        # gom khối theo placeholder
+        groups: dict[int, list[Paragraph]] = {}
+        media_targets: list[tuple[Block, int]] = []
+        free_text: list[Paragraph] = []
+        title_paras: list[Paragraph] = []
+        split_at = plan.split_after_block_id
+        groups_after: dict[int, list[Paragraph]] = {}
+        after = False
+        for pl in plan.placements:
+            b = blocks.get(pl.block_id)
+            if b is None or roles.get(b.id) in ("footer",):
+                continue
+            if b.kind in MEDIA_KINDS:
+                media_targets.append((b, pl.placeholder_idx))
+                continue
+            if pl.placeholder_idx == -1 or pl.placeholder_idx not in phs:
+                free_text += paras_of(b.id)
+                continue
+            if phs[pl.placeholder_idx].kind == "title":
+                title_paras += paras_of(b.id)
+            target = groups_after if after else groups
+            target.setdefault(pl.placeholder_idx, []).extend(paras_of(b.id))
+            if b.id == split_at:
+                after = True
+
+        title_idx = next((i for i, p in phs.items() if p.kind == "title"), None)
+        pages, overflow = _paginate(groups, phs, result, src.no)
+        if groups_after:
+            more, over2 = _paginate(groups_after, phs, result, src.no)
+            overflow |= over2
+            pages += more
+        if title_idx is not None:
+            for k, page in enumerate(pages):
+                page[title_idx] = title_paras if k == 0 else _append_suffix(title_paras, cont_suffix)
+        if overflow:
+            result.flagged.append((src.no, OVERFLOW_MSG))
+
+        for k, page in enumerate(pages):
+            slide = prs.slides.add_slide(prs.slide_layouts[plan.layout_index])
+            used: set[int] = set()
+            for idx, paras in page.items():
+                shape = _ph_shape(slide, idx)
+                if shape is None or not paras:
+                    continue
+                write_paragraphs(shape.text_frame, paras)
+                used.add(idx)
+            if k == 0:
+                for b, idx in media_targets:
+                    if media is None:
+                        result.flagged.append((src.no, NO_MEDIA_MSG))
+                        continue
+                    target = phs.get(idx) if idx != -1 else None
+                    if target is not None and target.kind in ("picture", "table", "chart"):
+                        media.place(slide, b, target)
+                        used.add(idx)
+                    else:
+                        media.place(slide, b, area)
+                    if b.kind in ("group", "chart"):
+                        result.flagged.append((src.no, HANDMADE_MSG))
+                bottom = 0
+                if free_text:
+                    bottom += _add_free_text(slide, free_text, area, bottom, body_pt * 0.6)
+                if unplaced_labels:
+                    _add_free_text(slide, unplaced_labels, (area[0], 0, area[2], area[1]), 0, body_pt * 0.6)
+                _write_notes(slide, notes.get(src.no, src.notes))
+            else:
+                _write_notes(slide, [])
+            _remove_unused(slide, used)
+            result.slides.append(BuiltSlide(src.no, plan.layout_index, k + 1, len(pages),
+                                            overflow and k == len(pages) - 1))
+
+    prs.save(str(out))
+    return result
