@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -12,6 +13,7 @@ from .ai.base import LLM
 from .analyze import pick_section_layout, plan_slide
 from .build import build_deck
 from .build_media import MediaPlacer
+from .cache import DEFAULT_DIR as DEFAULT_CACHE_DIR, PlanCache
 from .extract import block_text, extract_deck
 from .images import choose_images, write_credits
 from .model import SourceSlide
@@ -35,6 +37,8 @@ class Options:
     add_images: bool = True
     export_pdf: bool = False
     previews: bool = True
+    workers: int = 3  # số slide gửi AI cùng lúc
+    cache_dir: Path | None = DEFAULT_CACHE_DIR  # None = không lưu kết quả AI
 
 
 @dataclass
@@ -123,19 +127,22 @@ def restyle(source: Path, template: Path, out_dir: Path, llm: LLM, options: Opti
     slides = extract_deck(source)
     section_layout = pick_section_layout(layouts)
 
-    plans, fallback = [], []
-    for i, s in enumerate(slides, start=1):
-        progress(f"Đang chọn bố cục slide {i}/{len(slides)}…")
-        plan, used_fb = plan_slide(llm, s, layouts)
-        plans.append(plan)
-        if used_fb:
-            fallback.append(s.no)
+    cache = PlanCache(options.cache_dir) if options.cache_dir is not None else None
+    results: dict[int, tuple] = {}
+    with ThreadPoolExecutor(max_workers=max(1, options.workers)) as ex:
+        futures = {ex.submit(plan_slide, llm, s, layouts, cache=cache): s.no for s in slides}
+        for done, fut in enumerate(as_completed(futures), start=1):
+            results[futures[fut]] = fut.result()
+            progress(f"Đã chọn bố cục {done}/{len(slides)} slide…")
+    plans = [results[s.no][0] for s in slides]
+    fallback = [s.no for s in slides if results[s.no][1]]
 
     texts = notes_tr = None
     bilingual = None
     if options.target_lang:
         progress("Đang dịch…")
-        texts, notes_tr, tr_flags = translate_deck(llm, slides, options.target_lang, options.keep_terms)
+        texts, notes_tr, tr_flags = translate_deck(llm, slides, options.target_lang, options.keep_terms,
+                                                   workers=options.workers)
         flagged += tr_flags
         bilingual = write_bilingual(out_dir / "doi-chieu-ban-dich.html", slides, texts, notes_tr)
         lang = "vi" if options.target_lang.lower().startswith("vi") else "other"

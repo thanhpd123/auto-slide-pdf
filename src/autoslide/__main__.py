@@ -30,6 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--keep-term", action="append", default=[], help="thuật ngữ không dịch (lặp lại được)")
     r.add_argument("--no-images", action="store_true", help="không tự thêm ảnh minh hoạ")
     r.add_argument("--pdf", action="store_true", help="xuất thêm PDF")
+    r.add_argument("--workers", type=int, default=3, help="số slide gửi AI cùng lúc (mặc định 3)")
+    r.add_argument("--no-cache", action="store_true", help="không dùng/lưu kết quả AI của lần chạy trước")
     args = ap.parse_args(argv)
     load_env(Path.cwd() / ".env")
 
@@ -38,7 +40,8 @@ def main(argv: list[str] | None = None) -> int:
         llm = make_llm(args.ai, model=args.model)
         res = restyle(args.source, args.template, args.out, llm,
                       Options(target_lang=args.lang, keep_terms=args.keep_term,
-                              add_images=not args.no_images, export_pdf=args.pdf),
+                              add_images=not args.no_images, export_pdf=args.pdf,
+                              workers=args.workers, **({"cache_dir": None} if args.no_cache else {})),
                       progress=lambda m: print(m, flush=True))
     except (InputError, LLMError) as e:
         print(f"Lỗi: {e}", file=sys.stderr)

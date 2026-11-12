@@ -51,6 +51,10 @@ Các tuỳ chọn:
 - `--keep-term XYZ`: thuật ngữ không được dịch. Lặp lại được nhiều lần.
 - `--no-images`: không tự thêm ảnh minh hoạ.
 - `--pdf`: xuất thêm PDF.
+- `--workers N`: số slide gửi AI cùng lúc (mặc định 3). Giảm xuống nếu bản miễn phí báo hết lượt.
+- `--no-cache`: không dùng kết quả AI đã lưu. Mặc định, kế hoạch bố cục AI đã chọn được lưu ở
+  `~/.autoslide/cache` (chỉ lưu mã khối và số layout, **không lưu chữ của slide**), nên chạy lại
+  cùng slide + template + model sẽ nhanh hơn nhiều.
 
 Thư mục kết quả gồm:
 

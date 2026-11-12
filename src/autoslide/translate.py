@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 
@@ -50,46 +51,60 @@ def _problems(orig: list[Paragraph], got: TranslatedBlock | None, keep_terms: li
     return errs
 
 
-def translate_deck(llm: LLM, slides: list[SourceSlide], target_lang: str, keep_terms: list[str]
+def _translate_slide(llm: LLM, s: SourceSlide, target_lang: str, keep_terms: list[str]):
+    texts: dict[str, list[Paragraph]] = {}
+    notes_tr: list[Paragraph] | None = None
+    flagged: list[tuple[int, str]] = []
+    units: dict[str, list[Paragraph]] = {b.id: b.paragraphs for b in s.blocks
+                                         if b.kind == "text" and b.paragraphs}
+    if s.notes:
+        units[f"s{s.no}notes"] = s.notes
+    if any(b.kind != "text" and b.paragraphs for b in s.blocks):
+        flagged.append((s.no, NOT_TRANSLATED_MSG))
+    pending = dict(units)
+    errors: dict[str, list[str]] = {}
+    for _ in range(2):
+        if not pending:
+            break
+        payload = [{"block_id": k, "paragraphs": [p.text for p in v]} for k, v in pending.items()]
+        try:
+            batch = llm.complete_json(TRANSLATE_SYSTEM,
+                                      translate_user(payload, target_lang, keep_terms, errors),
+                                      TranslationBatch)
+        except LLMError as e:
+            errors = {k: [f"previous attempt failed: {str(e)[:200]}"] for k in pending}
+            continue
+        got = {b.block_id: b for b in batch.blocks}
+        errors = {}
+        for k, orig in list(pending.items()):
+            errs = _problems(orig, got.get(k), keep_terms)
+            if errs:
+                errors[k] = errs
+                continue
+            paras = _to_paragraphs(orig, got[k].paragraphs)
+            if k.endswith("notes"):
+                notes_tr = paras
+            else:
+                texts[k] = paras
+            del pending[k]
+    if pending:
+        flagged.append((s.no, KEPT_MSG))
+    return texts, notes_tr, flagged
+
+
+def translate_deck(llm: LLM, slides: list[SourceSlide], target_lang: str, keep_terms: list[str],
+                   workers: int = 1
                    ) -> tuple[dict[str, list[Paragraph]], dict[int, list[Paragraph]], list[tuple[int, str]]]:
     texts: dict[str, list[Paragraph]] = {}
     notes_tr: dict[int, list[Paragraph]] = {}
     flagged: list[tuple[int, str]] = []
-    for s in slides:
-        units: dict[str, list[Paragraph]] = {b.id: b.paragraphs for b in s.blocks
-                                             if b.kind == "text" and b.paragraphs}
-        if s.notes:
-            units[f"s{s.no}notes"] = s.notes
-        if any(b.kind != "text" and b.paragraphs for b in s.blocks):
-            flagged.append((s.no, NOT_TRANSLATED_MSG))
-        pending = dict(units)
-        errors: dict[str, list[str]] = {}
-        for _ in range(2):
-            if not pending:
-                break
-            payload = [{"block_id": k, "paragraphs": [p.text for p in v]} for k, v in pending.items()]
-            try:
-                batch = llm.complete_json(TRANSLATE_SYSTEM,
-                                          translate_user(payload, target_lang, keep_terms, errors),
-                                          TranslationBatch)
-            except LLMError as e:
-                errors = {k: [f"previous attempt failed: {str(e)[:200]}"] for k in pending}
-                continue
-            got = {b.block_id: b for b in batch.blocks}
-            errors = {}
-            for k, orig in list(pending.items()):
-                errs = _problems(orig, got.get(k), keep_terms)
-                if errs:
-                    errors[k] = errs
-                    continue
-                paras = _to_paragraphs(orig, got[k].paragraphs)
-                if k.endswith("notes"):
-                    notes_tr[s.no] = paras
-                else:
-                    texts[k] = paras
-                del pending[k]
-        if pending:
-            flagged.append((s.no, KEPT_MSG))
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
+        results = list(ex.map(lambda s: _translate_slide(llm, s, target_lang, keep_terms), slides))
+    for s, (t, n, f) in zip(slides, results):
+        texts.update(t)
+        if n is not None:
+            notes_tr[s.no] = n
+        flagged += f
     return texts, notes_tr, flagged
 
 

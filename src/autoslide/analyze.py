@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from typing import Callable
+from typing import TYPE_CHECKING, Callable
 
 from pydantic import BaseModel, ValidationError
 
@@ -10,6 +10,9 @@ from .ai.base import LLM, LLMError
 from .extract import block_text
 from .model import LINE_BREAK, Block, BlockRole, LayoutInfo, Placement, PlaceholderInfo, SlidePlan, SourceSlide
 from .prompts import PLAN_CHOICE_SYSTEM
+
+if TYPE_CHECKING:
+    from .cache import PlanCache
 
 MEDIA = ("picture", "table", "group", "chart", "other")
 _LABEL = re.compile(r"^\d{1,2}\s*(?:[·\-–]|\.(?=\s))\s*[^\d\s]")
@@ -300,8 +303,22 @@ def _choice_prompt(slide: SourceSlide, roles: dict[str, str], opts, layouts, err
 
 
 def plan_slide(llm: LLM, slide: SourceSlide, layouts: list[LayoutInfo], *,
-               retries: int = 2) -> tuple[SlidePlan, bool]:
+               retries: int = 2, cache: "PlanCache | None" = None) -> tuple[SlidePlan, bool]:
     """Code dựng tối đa 3 phương án; AI chỉ chọn một, sửa vai trò nếu cần, gợi ý chỗ chia và ảnh."""
+    key = None
+    if cache is not None:
+        key = cache.key(getattr(llm, "model", None) or llm.name, slide, layouts)
+        hit = cache.get(key)
+        if hit is not None and not validate_plan(hit, slide, layouts):
+            return hit, False
+    plan, used_fallback = _plan_slide_ai(llm, slide, layouts, retries)
+    if cache is not None and not used_fallback:
+        cache.put(key, plan)
+    return plan, used_fallback
+
+
+def _plan_slide_ai(llm: LLM, slide: SourceSlide, layouts: list[LayoutInfo],
+                   retries: int) -> tuple[SlidePlan, bool]:
     roles = _guess_roles(slide)
     opts = _options(slide, layouts, roles)
     ids = {b.id for b in slide.blocks}
