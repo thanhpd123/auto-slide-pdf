@@ -1,0 +1,14 @@
+Metadata-Version: 2.4
+Name: autoslide
+Version: 0.1.0
+Summary: Làm đẹp slide cũ theo template mới, giữ nguyên nội dung
+Requires-Python: >=3.11
+Requires-Dist: python-pptx>=1.0
+Requires-Dist: Pillow>=10
+Requires-Dist: pydantic>=2
+Requires-Dist: anthropic>=0.70
+Requires-Dist: google-genai>=1.0
+Requires-Dist: httpx>=0.27
+Requires-Dist: pypdfium2>=4
+Provides-Extra: dev
+Requires-Dist: pytest>=8; extra == "dev"

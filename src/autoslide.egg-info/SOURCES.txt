@@ -1,0 +1,10 @@
+pyproject.toml
+src/autoslide/__init__.py
+src/autoslide/model.py
+src/autoslide.egg-info/PKG-INFO
+src/autoslide.egg-info/SOURCES.txt
+src/autoslide.egg-info/dependency_links.txt
+src/autoslide.egg-info/requires.txt
+src/autoslide.egg-info/top_level.txt
+src/autoslide/ai/__init__.py
+tests/test_fixtures.py
