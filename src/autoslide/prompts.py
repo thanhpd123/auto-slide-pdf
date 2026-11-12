@@ -56,3 +56,8 @@ def translate_user(payload: list[dict], target_lang: str, keep_terms: list[str],
     if errors:
         msg += "\n\nYOUR PREVIOUS ANSWER HAD PROBLEMS:\n" + json.dumps(errors, ensure_ascii=False)
     return msg
+
+
+IMAGE_CHECK_SYSTEM = """You check whether a photo or illustration fits a slide of a medical talk.
+Answer relevant=true only if the image clearly shows what the slide title and search query are
+about and is appropriate for a professional audience. Return ONLY JSON matching the schema."""

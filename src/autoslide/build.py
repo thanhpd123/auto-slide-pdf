@@ -16,6 +16,7 @@ from .verify import normalize
 
 if TYPE_CHECKING:
     from .build_media import MediaPlacer
+    from .images import ChosenImage
 
 MEDIA_KINDS = ("picture", "table", "group", "chart", "other")
 OVERFLOW_MSG = "Có đoạn quá dài, không chia nhỏ hơn được — cần xem lại"
@@ -134,6 +135,23 @@ def _add_free_text(slide, paras: list[Paragraph], area, y_from_bottom: int, size
     return height
 
 
+def _insert_extra_image(slide, ph_info: PlaceholderInfo, img, slide_h: int) -> None:
+    import io
+    from PIL import Image
+    from .build_media import crop_fractions
+    ph = _ph_shape(slide, ph_info.idx)
+    pic = ph.insert_picture(io.BytesIO(img.blob))
+    with Image.open(io.BytesIO(img.blob)) as im:
+        iw, ih = im.size
+    pic.crop_left, pic.crop_top, pic.crop_right, pic.crop_bottom = crop_fractions(iw, ih, pic.width, pic.height)
+    h = int(Pt(14))
+    top = pic.top + pic.height
+    if top + h > slide_h:
+        top = pic.top + pic.height - h
+    tb = slide.shapes.add_textbox(pic.left, top, pic.width, h)
+    write_paragraphs(tb.text_frame, [Paragraph(runs=[Run(img.credit_line)])], size_pt=8)
+
+
 def _write_notes(slide, paras: list[Paragraph]) -> None:
     tf = slide.notes_slide.notes_text_frame
     write_paragraphs(tf, paras)
@@ -148,9 +166,11 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
                texts: dict[str, list[Paragraph]] | None = None,
                notes: dict[int, list[Paragraph]] | None = None,
                cont_suffix: str = " (tiếp)", section_layout: int | None = None,
-               media: "MediaPlacer | None" = None) -> BuildResult:
+               media: "MediaPlacer | None" = None,
+               extra_images: "dict[int, ChosenImage] | None" = None) -> BuildResult:
     texts = texts or {}
     notes = notes or {}
+    extra_images = extra_images or {}
     layouts = read_layouts(template)
     prs = blank_from_template(template)
     result = BuildResult()
@@ -247,6 +267,11 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
                         media.place(slide, b, area)
                     if b.kind in ("group", "chart"):
                         result.flagged.append((src.no, HANDMADE_MSG))
+                img = extra_images.get(src.no)
+                pic_ph = next((p for p in layout.placeholders if p.kind == "picture" and p.idx not in used), None)
+                if img is not None and pic_ph is not None:
+                    _insert_extra_image(slide, pic_ph, img, prs.slide_height)
+                    used.add(pic_ph.idx)
                 bottom = 0
                 if free_text:
                     bottom += _add_free_text(slide, free_text, area, bottom, body_pt * 0.6)
