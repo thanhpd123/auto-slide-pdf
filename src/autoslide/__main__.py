@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .ai.base import LLMError
 from .ai.factory import make_llm
+from .envfile import load_env
 from .pipeline import InputError, Options, check_inputs, restyle
 
 
@@ -28,6 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--no-images", action="store_true", help="không tự thêm ảnh minh hoạ")
     r.add_argument("--pdf", action="store_true", help="xuất thêm PDF")
     args = ap.parse_args(argv)
+    load_env(Path.cwd() / ".env")
 
     try:
         check_inputs(args.source, args.template)

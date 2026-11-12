@@ -21,6 +21,9 @@ Nếu `soffice` không nằm trong PATH, đặt biến `AUTOSLIDE_SOFFICE` trỏ
 
 ## Key AI
 
+Chép `.env.example` thành `.env` (nằm ở thư mục bạn chạy lệnh) rồi điền key. Lệnh sẽ tự đọc file này;
+biến môi trường hệ thống (nếu có) được ưu tiên hơn. **Không bao giờ commit file `.env`.**
+
 | Biến môi trường | Dùng cho |
 |---|---|
 | `GEMINI_API_KEY` | Bản miễn phí (Gemini API). Model mặc định: `gemma-4-31b-it` |
