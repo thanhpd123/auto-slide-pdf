@@ -29,6 +29,7 @@ biến môi trường hệ thống (nếu có) được ưu tiên hơn. **Không
 | `GEMINI_API_KEY` | Bản miễn phí (Gemini API). Model mặc định: `gemma-4-31b-it` |
 | `AUTOSLIDE_GEMINI_MODEL` | Đổi model Gemini/Gemma (tuỳ chọn) |
 | `ANTHROPIC_API_KEY` | Bản chất lượng cao hơn, dùng Claude bằng key của bạn |
+| `AUTOSLIDE_CLAUDE_MODEL` | Đổi model Claude (tuỳ chọn). Mặc định `claude-opus-5-5` |
 
 > **Chưa xác minh:** tên model `gemma-4-31b-it` và việc Gemma nhận ảnh qua Gemini API chưa được kiểm
 > tra bằng key thật. Hãy chạy thử một lần và sửa lại dòng này.
@@ -45,6 +46,7 @@ python -m autoslide restyle --source slide-cu.pptx --template template.pptx --ou
 Các tuỳ chọn:
 
 - `--ai claude`: dùng Claude thay cho Gemma.
+- `--model TÊN`: chọn model cụ thể, ví dụ `gemini-flash-latest` hoặc `claude-sonnet-5-5`. Tuỳ chọn này ưu tiên hơn biến môi trường.
 - `--lang en`: dịch sang tiếng Anh (`vi` là tiếng Việt). Bỏ trống thì giữ nguyên ngôn ngữ gốc.
 - `--keep-term XYZ`: thuật ngữ không được dịch. Lặp lại được nhiều lần.
 - `--no-images`: không tự thêm ảnh minh hoạ.

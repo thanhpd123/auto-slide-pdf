@@ -24,6 +24,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--template", required=True, type=Path, help="file template .pptx/.potx")
     r.add_argument("--out", required=True, type=Path, help="thư mục kết quả")
     r.add_argument("--ai", choices=["gemini", "claude"], default="gemini")
+    r.add_argument("--model", default=None,
+                   help="tên model (vd: gemma-4-31b-it, gemini-flash-latest, claude-opus-5-5, claude-sonnet-5-5)")
     r.add_argument("--lang", default=None, help="dịch sang ngôn ngữ này (vd: en, vi); bỏ trống = giữ nguyên")
     r.add_argument("--keep-term", action="append", default=[], help="thuật ngữ không dịch (lặp lại được)")
     r.add_argument("--no-images", action="store_true", help="không tự thêm ảnh minh hoạ")
@@ -33,7 +35,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         check_inputs(args.source, args.template)
-        llm = make_llm(args.ai)
+        llm = make_llm(args.ai, model=args.model)
         res = restyle(args.source, args.template, args.out, llm,
                       Options(target_lang=args.lang, keep_terms=args.keep_term,
                               add_images=not args.no_images, export_pdf=args.pdf),

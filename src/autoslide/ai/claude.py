@@ -20,11 +20,16 @@ def _media_type(img: bytes) -> str:
     return "image/jpeg"
 
 
+# Model nhận được fallbacks="default" và output_config.effort
+_FALLBACK_MODELS = ("claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5")
+DEFAULT_MODEL = "claude-opus-5-5"
+
+
 class ClaudeLLM:
     name = "claude"
     supports_images = True
 
-    def __init__(self, api_key: str, model: str = "claude-opus-5-5", effort: str = "medium", client=None):
+    def __init__(self, api_key: str, model: str = DEFAULT_MODEL, effort: str = "medium", client=None):
         self.model = model
         self.effort = effort
         self.client = client or anthropic.Anthropic(api_key=api_key)
@@ -36,15 +41,18 @@ class ClaudeLLM:
                    for img in images]
         content.append({"type": "text", "text": user})
         try:
+            output_config: dict = {"format": {"type": "json_schema", "schema": strict_schema(schema)}}
+            extra: dict = {}
+            if self.model in _FALLBACK_MODELS:
+                output_config["effort"] = self.effort
+                extra = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
             resp = self.client.beta.messages.create(
                 model=self.model,
                 max_tokens=16000,
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
                 system=system,
                 messages=[{"role": "user", "content": content}],
-                output_config={"effort": self.effort,
-                               "format": {"type": "json_schema", "schema": strict_schema(schema)}},
+                output_config=output_config,
+                **extra,
             )
         except anthropic.AuthenticationError as e:
             raise LLMError("Key Claude không hợp lệ — kiểm tra lại key") from e

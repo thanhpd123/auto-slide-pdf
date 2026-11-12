@@ -118,3 +118,24 @@ def test_make_llm_missing_key_message_vietnamese(monkeypatch):
     for kind in ("gemini", "claude"):
         with pytest.raises(LLMError, match="Chưa có key"):
             make_llm(kind)
+
+
+def test_make_llm_model_override(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    monkeypatch.delenv("AUTOSLIDE_CLAUDE_MODEL", raising=False)
+    assert make_llm("gemini", model="gemini-flash-latest").model == "gemini-flash-latest"
+    assert make_llm("claude", model="claude-sonnet-5-5").model == "claude-sonnet-5-5"
+    assert make_llm("claude").model == "claude-opus-5-5"
+    monkeypatch.setenv("AUTOSLIDE_CLAUDE_MODEL", "claude-haiku-4-5")
+    assert make_llm("claude").model == "claude-haiku-4-5"
+
+
+def test_claude_omits_unsupported_params_for_haiku():
+    msgs = FakeAnthropicMessages(_resp(PLAN_JSON))
+    llm = ClaudeLLM(api_key="x", model="claude-haiku-4-5",
+                    client=SimpleNamespace(beta=SimpleNamespace(messages=msgs)))
+    llm.complete_json("s", "u", SlidePlan)
+    kw = msgs.kwargs
+    assert "fallbacks" not in kw and "effort" not in kw["output_config"]
+    assert kw["output_config"]["format"]["type"] == "json_schema"
