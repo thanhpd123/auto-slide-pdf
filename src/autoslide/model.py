@@ -68,6 +68,10 @@ class PlaceholderInfo:
     width: int
     height: int
     font_pt: float
+    font_name: str | None = None      # font chữ của ô (để đo đúng bề rộng chữ)
+    line_spacing: float = 1.0          # hệ số giãn dòng (lnSpc spcPct)
+    para_space_pt: float | None = None  # khoảng cách trước + sau đoạn (spcBef + spcAft), pt
+    v_inset: int = 91440               # lề trên + dưới của khung chữ (mặc định 0.05" × 2)
 
 
 @dataclass

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import ImageFont
 
-from .model import Paragraph, PlaceholderInfo, Run
+from .model import LINE_BREAK, Paragraph, PlaceholderInfo, Run
 
 EMU_PER_PT = 12700
 EMU_PER_INCH = 914400
@@ -16,57 +16,91 @@ LEVEL_INDENT = int(0.375 * EMU_PER_INCH)
 INSET = int(0.2 * EMU_PER_INCH)
 _SCALE = 4  # đo ở cỡ chữ ×4 cho chính xác hơn
 
-_FONT_CANDIDATES = [
-    "C:/Windows/Fonts/arial.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-    "/Library/Fonts/Arial.ttf",
-]
+_FONT_DIRS = [Path("C:/Windows/Fonts"), Path.home() / "AppData/Local/Microsoft/Windows/Fonts",
+              Path("/usr/share/fonts"), Path("/usr/local/share/fonts"), Path.home() / ".fonts",
+              Path("/Library/Fonts"), Path("/System/Library/Fonts")]
+# font thay thế cùng kích thước chữ (LibreOffice dùng chúng khi máy không có font gốc)
+_ALIASES = {"calibri": ["calibri", "carlito"], "cambria": ["cambria", "caladea"],
+            "arial": ["arial", "liberationsans", "arimo"], "helvetica": ["liberationsans", "arimo", "arial"],
+            "timesnewroman": ["times", "timesnewroman", "liberationserif", "tinos"],
+            "couriernew": ["cour", "couriernew", "liberationmono", "cousine"]}
+_FALLBACK = ["arial", "liberationsans", "arimo", "dejavusans"]
 _SENTENCE_END = re.compile(r"(?<=[.!?;])\s+")
 
 
-@lru_cache(maxsize=32)
-def _font(size: int):
-    for cand in _FONT_CANDIDATES:
-        if Path(cand).exists():
-            return ImageFont.truetype(cand, size)
-    return ImageFont.load_default(size=size)
+def _norm(name: str) -> str:
+    return re.sub(r"[\s_\-]+", "", name.lower()).removesuffix("regular")
 
 
-def _text_width_pt(text: str, font_pt: float) -> float:
-    return _font(max(1, round(font_pt * _SCALE))).getlength(text) / _SCALE
+@lru_cache(maxsize=1)
+def _font_index() -> dict[str, Path]:
+    idx: dict[str, Path] = {}
+    for d in _FONT_DIRS:
+        if d.is_dir():
+            for f in d.rglob("*"):
+                if f.suffix.lower() in (".ttf", ".otf"):
+                    idx.setdefault(_norm(f.stem), f)
+    return idx
 
 
-def _line_count(text: str, width_pt: float, font_pt: float) -> int:
+@lru_cache(maxsize=64)
+def find_font_file(name: str | None) -> Path | None:
+    idx = _font_index()
+    wanted = (_ALIASES.get(_norm(name), [_norm(name)]) if name else []) + _FALLBACK
+    for key in wanted:
+        if key in idx:
+            return idx[key]
+    return None
+
+
+@lru_cache(maxsize=64)
+def _font(size: int, name: str | None = None):
+    path = find_font_file(name)
+    return ImageFont.truetype(str(path), size) if path else ImageFont.load_default(size=size)
+
+
+def _text_width_pt(text: str, font_pt: float, font_name: str | None = None) -> float:
+    return _font(max(1, round(font_pt * _SCALE)), font_name).getlength(text) / _SCALE
+
+
+def _line_count(text: str, width_pt: float, font_pt: float, font_name: str | None = None) -> int:
     if width_pt <= 0:
         return 10**6
     lines, cur = 1, ""
     for word in text.split():
         trial = f"{cur} {word}" if cur else word
-        if _text_width_pt(trial, font_pt) <= width_pt:
+        if _text_width_pt(trial, font_pt, font_name) <= width_pt:
             cur = trial
             continue
         if cur:
             lines += 1
         # từ quá dài: ngắt theo ký tự
-        while _text_width_pt(word, font_pt) > width_pt and len(word) > 1:
-            n = max(1, int(len(word) * width_pt / _text_width_pt(word, font_pt)))
+        while _text_width_pt(word, font_pt, font_name) > width_pt and len(word) > 1:
+            n = max(1, int(len(word) * width_pt / _text_width_pt(word, font_pt, font_name)))
             word = word[n:]
             lines += 1
         cur = word
     return lines
 
 
-def measure_height(paragraphs: list[Paragraph], width_emu: int, font_pt: float) -> int:
+def measure_height(paragraphs: list[Paragraph], width_emu: int, font_pt: float, *,
+                   line_spacing: float = 1.0, para_space_pt: float | None = None,
+                   font_name: str | None = None) -> int:
+    """Chiều cao chữ (EMU). Đã hiệu chỉnh với bản render LibreOffice:
+    mỗi dòng 1.2 × cỡ chữ × giãn dòng, mỗi đoạn thêm khoảng cách đoạn của template (mặc định 0.2 × cỡ chữ)."""
+    gap = 0.2 * font_pt if para_space_pt is None else para_space_pt
     total_pt = 0.0
     for p in paragraphs:
         w_pt = (width_emu - p.level * LEVEL_INDENT) / EMU_PER_PT
-        total_pt += _line_count(p.text, w_pt, font_pt) * 1.2 * font_pt + 0.3 * font_pt
+        lines = _line_count(p.text.replace(LINE_BREAK, " "), w_pt, font_pt, font_name) + p.text.count(LINE_BREAK)
+        total_pt += lines * 1.2 * font_pt * line_spacing + gap
     return int(total_pt * EMU_PER_PT)
 
 
-def fits(paragraphs: list[Paragraph], ph: PlaceholderInfo, safety: float = 0.9) -> bool:
-    return measure_height(paragraphs, ph.width - INSET, ph.font_pt) <= ph.height * safety
+def fits(paragraphs: list[Paragraph], ph: PlaceholderInfo, safety: float = 0.98) -> bool:
+    need = measure_height(paragraphs, ph.width - INSET, ph.font_pt, line_spacing=ph.line_spacing,
+                          para_space_pt=ph.para_space_pt, font_name=ph.font_name)
+    return need + ph.v_inset <= ph.height * safety
 
 
 def _slice_runs(p: Paragraph, start: int, end: int) -> Paragraph:
