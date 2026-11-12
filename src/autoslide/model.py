@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 
-LINE_BREAK = ""  # xuống dòng mềm trong đoạn (a:br)
+LINE_BREAK = "\v"  # xuống dòng mềm trong đoạn (a:br)
 
 
 @dataclass
