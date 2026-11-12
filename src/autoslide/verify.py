@@ -10,6 +10,8 @@ from pathlib import Path
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
+from .extract import diagram_texts
+
 _WS = re.compile(r"[\s \u000b]+")
 _NUM = re.compile(r"\d+(?:[.,]\d+)*")
 
@@ -29,7 +31,7 @@ def _shape_paras(shape) -> list[str]:
         return [t for row in shape.table.rows for c in row.cells for t in _frame_paras(c.text_frame)]
     if shape.has_text_frame:
         return _frame_paras(shape.text_frame)
-    return []
+    return diagram_texts(shape)
 
 
 def deck_paragraphs(path: Path) -> set[str]:

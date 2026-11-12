@@ -161,3 +161,41 @@ def test_media_next_to_text_without_media_placeholder(template_path, tmp_path):
     body = next(sh for sh in s.shapes if sh.has_text_frame and "Bullet A" in sh.text_frame.text)
     assert not any(_overlap(body, m) for m in media)
     assert not _overlap(media[0], media[1])
+
+
+def _smartart_deck(tmp_path):
+    from fixtures_builder import _box, add_fake_smartart
+    prs = Presentation()
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    _box(s, 0.5, 0.5, 8, 0.9, ["Process"], size=32)
+    add_fake_smartart(s, ["Step A", "Step B"])
+    path = tmp_path / "sa.pptx"
+    prs.save(path)
+    return path
+
+
+def test_smartart_extracted_copied_and_verified(template_path, tmp_path):
+    from autoslide.analyze import fallback_plan
+    from autoslide.extract import block_text
+    deck = _smartart_deck(tmp_path)
+    slides = extract_deck(deck)
+    others = [b for b in slides[0].blocks if b.kind == "other"]
+    assert others and "Step A" in block_text(others[0])
+    plan = fallback_plan(slides[0], read_layouts(template_path))
+    out, res = _build(template_path, deck, tmp_path, plans=[plan], slides=slides)
+    check = verify_text(deck, out, dropped=res.dropped_texts, allowed_suffixes=(), split_pieces=res.split_pieces)
+    assert check.ok, check
+    assert any("SmartArt" in m for _, m in res.flagged)
+    s = Presentation(out).slides[0]
+    rel_ids = [el.get(R + "dm") for el in s._element.iter() if el.get(R + "dm")]
+    assert rel_ids and b"Step A" in s.part.related_part(rel_ids[0]).blob
+
+
+def test_verify_catches_dropped_smartart(template_path, tmp_path):
+    from autoslide.analyze import fallback_plan
+    deck = _smartart_deck(tmp_path)
+    slides = extract_deck(deck)
+    out = tmp_path / "o.pptx"
+    res = build_deck(template_path, slides, [fallback_plan(slides[0], read_layouts(template_path))], out)
+    check = verify_text(deck, out, dropped=res.dropped_texts, allowed_suffixes=(), split_pieces=res.split_pieces)
+    assert "Step A" in check.missing

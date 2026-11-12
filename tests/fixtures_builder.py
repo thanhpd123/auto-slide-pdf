@@ -128,3 +128,31 @@ def make_old_deck(path: Path, *, aspect: Literal["16:9", "4:3"] = "16:9") -> Pat
 
     prs.save(path)
     return path
+
+
+DGM_NS = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
+
+
+def add_fake_smartart(slide, texts: list[str]) -> None:
+    """Thêm một graphicFrame kiểu SmartArt trỏ tới part dữ liệu chứa các chữ cho sẵn."""
+    from pptx.opc.package import Part
+    from pptx.opc.packuri import PackURI
+    from pptx.oxml import parse_xml
+    pts = "".join(f'<dgm:pt modelId="{i}"><dgm:t><a:bodyPr/><a:p><a:r><a:t>{t}</a:t></a:r></a:p></dgm:t></dgm:pt>'
+                  for i, t in enumerate(texts, start=1))
+    blob = (f'<dgm:dataModel xmlns:dgm="{DGM_NS}" '
+            f'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst>{pts}</dgm:ptLst>'
+            f'</dgm:dataModel>').encode()
+    pkg = slide.part.package
+    part = Part(PackURI(pkg.next_partname("/ppt/diagrams/data%d.xml")),
+                "application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml", pkg, blob)
+    rid = slide.part.relate_to(part, "http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData")
+    xml = (
+        '<p:graphicFrame xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<p:nvGraphicFramePr><p:cNvPr id="50" name="Diagram 1"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>'
+        '<p:xfrm><a:off x="914400" y="1828800"/><a:ext cx="5486400" cy="2743200"/></p:xfrm>'
+        f'<a:graphic><a:graphicData uri="{DGM_NS}"><dgm:relIds xmlns:dgm="{DGM_NS}" '
+        f'r:dm="{rid}" r:lo="{rid}" r:qs="{rid}" r:cs="{rid}"/></a:graphicData></a:graphic></p:graphicFrame>')
+    slide.shapes._spTree.append(parse_xml(xml))

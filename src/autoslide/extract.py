@@ -82,6 +82,29 @@ def _table_paragraphs(table) -> list[Paragraph]:
     return out
 
 
+_A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_DGM = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
+
+
+def diagram_texts(shape) -> list[str]:
+    """Chữ trong SmartArt (đọc từ part dữ liệu của diagram); [] nếu không phải SmartArt."""
+    gd = shape._element.find(".//" + _A + "graphicData")
+    if gd is None or gd.get("uri") != _DGM or not len(gd):
+        return []
+    rid = gd[0].get(qn("r:dm"))
+    try:
+        root = etree.fromstring(shape.part.related_part(rid).blob)
+    except (KeyError, etree.XMLSyntaxError):
+        return []
+    out = []
+    for t in root.iter("{%s}t" % _DGM):
+        for p in t.iter(_A + "p"):
+            text = "".join(x.text or "" for x in p.iter(_A + "t"))
+            if text.strip():
+                out.append(text)
+    return out
+
+
 def _block_from(shape) -> Block | None:
     geom = dict(left=shape.left or 0, top=shape.top or 0,
                 width=shape.width or 0, height=shape.height or 0)
@@ -103,6 +126,9 @@ def _block_from(shape) -> Block | None:
                      shape_xml=xml, **geom)
     if getattr(shape, "has_chart", False) and shape.has_chart:
         return Block(id="", kind="chart", paragraphs=[], shape_xml=xml, **geom)
+    if shape._element.tag == qn("p:graphicFrame"):  # SmartArt, OLE, ... : chép nguyên
+        paras = [Paragraph(runs=[Run(t)]) for t in diagram_texts(shape)]
+        return Block(id="", kind="other", paragraphs=paras, shape_xml=xml, **geom)
     if shape.has_text_frame:
         paras = _paragraphs(shape.text_frame)
         if paras:

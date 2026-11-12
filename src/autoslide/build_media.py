@@ -103,9 +103,13 @@ class MediaPlacer:
         slide.shapes._spTree.insert_element_before(el, "p:extLst")
 
     def _remap_rels(self, slide, src_slide, el) -> None:
+        done: dict[str, str] = {}
         for node in el.iter():
             for attr, rid in list(node.attrib.items()):
                 if not attr.startswith("{" + _R_NS + "}"):
+                    continue
+                if rid in done:
+                    node.set(attr, done[rid])
                     continue
                 rel = src_slide.part.rels.get(rid)
                 if rel is None or rel.is_external:
@@ -121,6 +125,7 @@ class MediaPlacer:
                             sp = sub.target_part
                             sp.partname = pkg.next_partname(_partname_template(sp.partname))
                     new_rid = slide.part.relate_to(part, rel.reltype)
+                done[rid] = new_rid
                 node.set(attr, new_rid)
 
     @staticmethod

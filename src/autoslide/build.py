@@ -23,6 +23,7 @@ MEDIA_KINDS = ("picture", "table", "group", "chart", "other")
 OVERFLOW_MSG = "Có đoạn quá dài, không chia nhỏ hơn được — cần xem lại"
 NO_MEDIA_MSG = "Chưa chép được hình/bảng sang slide mới"
 HANDMADE_MSG = "Hình/biểu đồ vẽ tay được chép nguyên — nên xem lại"
+OBJECT_MSG = "Đối tượng SmartArt/OLE được chép nguyên — nên xem lại"
 
 
 @dataclass
@@ -304,6 +305,7 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
                     _place_media(slide, media_targets, phs, area, used, media)
                     result.flagged += [(src.no, HANDMADE_MSG) for b, _ in media_targets
                                        if b.kind in ("group", "chart")]
+                    result.flagged += [(src.no, OBJECT_MSG) for b, _ in media_targets if b.kind == "other"]
                 img = extra_images.get(src.no)
                 pic_ph = next((p for p in layout.placeholders if p.kind == "picture" and p.idx not in used), None)
                 if img is not None and pic_ph is not None:
