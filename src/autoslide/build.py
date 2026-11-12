@@ -217,6 +217,30 @@ def _insert_extra_image(slide, ph_info: PlaceholderInfo, img, slide_h: int) -> N
     write_paragraphs(tb.text_frame, [Paragraph(runs=[Run(img.credit_line)])], size_pt=8)
 
 
+def _continuation_layout(layout: LayoutInfo, layouts: list[LayoutInfo]) -> LayoutInfo:
+    """Layout cho slide phần 2 trở đi: nếu layout gốc có khung ảnh/bảng/biểu đồ thì đổi sang layout
+    chỉ có tiêu đề + chữ (ô chữ lớn nhất), để không hiện khung hình trống."""
+    if not any(p.kind in ("picture", "table", "chart") for p in layout.placeholders):
+        return layout
+    text_only = [l for l in layouts
+                 if any(p.kind == "title" for p in l.placeholders)
+                 and any(p.kind == "body" for p in l.placeholders)
+                 and not any(p.kind in ("picture", "table", "chart") for p in l.placeholders)]
+    if not text_only:
+        return layout
+    return max(text_only, key=lambda l: max(p.width * p.height for p in l.placeholders if p.kind == "body"))
+
+
+def _remap_page(page: dict[int, list[Paragraph]], phs: dict[int, PlaceholderInfo],
+                cont: LayoutInfo) -> dict[int, list[Paragraph]]:
+    title = next(p.idx for p in cont.placeholders if p.kind == "title")
+    body = max((p for p in cont.placeholders if p.kind == "body"), key=lambda p: p.width * p.height)
+    out: dict[int, list[Paragraph]] = {title: [], body.idx: []}
+    for idx, paras in page.items():
+        out[title if phs[idx].kind == "title" else body.idx].extend(paras)
+    return out
+
+
 def _write_notes(slide, paras: list[Paragraph]) -> None:
     tf = slide.notes_slide.notes_text_frame
     write_paragraphs(tf, paras)
@@ -321,7 +345,22 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
         if overflow:
             result.flagged.append((src.no, OVERFLOW_MSG))
 
+        cont = _continuation_layout(layout, layouts)
         for k, page in enumerate(pages):
+            if k > 0 and cont is not layout:  # phần sau không có hình: dùng layout chỉ có chữ
+                page = _remap_page(page, phs, cont)
+                slide = prs.slides.add_slide(prs.slide_layouts[cont.index])
+                used = set()
+                for idx, paras in page.items():
+                    shape = _ph_shape(slide, idx)
+                    if shape is not None and paras:
+                        write_paragraphs(shape.text_frame, paras)
+                        used.add(idx)
+                _write_notes(slide, [])
+                _remove_unused(slide, used)
+                result.slides.append(BuiltSlide(src.no, cont.index, k + 1, len(pages),
+                                                overflow and k == len(pages) - 1))
+                continue
             slide = prs.slides.add_slide(prs.slide_layouts[plan.layout_index])
             used: set[int] = set()
             for idx, paras in page.items():

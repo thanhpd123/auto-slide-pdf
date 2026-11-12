@@ -173,3 +173,73 @@ def test_title_slide_spreads_lines_over_small_boxes(tmp_path):
     plan = fallback_plan(slide, layouts)
     assert plan.layout_index == 0
     assert estimated_pages(plan, slide, layouts) == (0, 1)
+
+
+def _deck_with(tmp_path, bullets, citation, pic=True):
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    _box(s, 0.5, 0.4, 10, 0.9, ["Heading"], size=32)
+    _box(s, 0.5, 1.6, 6, 4.5, bullets, size=16)
+    if pic:
+        import io
+        from fixtures_builder import png_bytes
+        s.shapes.add_picture(io.BytesIO(png_bytes()), Inches(7), Inches(1.6), Inches(5), Inches(3.7))
+    _box(s, 0.5, 6.5, 12, 0.6, [citation], size=10)
+    path = tmp_path / "d.pptx"
+    prs.save(path)
+    return path
+
+
+LONG_CITE = ("Smith J, Doe A, Roe B, Poe C et al. A long synthetic reference used for testing. "
+             "J Test Med 2021;12(3):345-367 · Moe D et al. Another synthetic paper. Test Rep 2019;4:11-19 · "
+             "Zoe E et al. Third one. Synth J 2018;7:1-9")
+
+
+def test_long_citation_not_forced_into_small_box(template_path, tmp_path):
+    from autoslide.analyze import _guess_roles, _place
+    slides = extract_deck(_deck_with(tmp_path, ["One", "Two"], LONG_CITE, pic=False))
+    prs = Presentation(template_path)  # thu nhỏ ô chú thích của layout 7 thành một dòng
+    cap = next(ph for ph in prs.slide_layouts[7].placeholders if ph.placeholder_format.idx == 2)
+    cap.height = Inches(0.5)
+    prs.save(template_path)
+    layouts = read_layouts(template_path)
+    s = slides[0]
+    roles = _guess_roles(s)
+    cite = next(b.id for b in s.blocks if roles[b.id] == "citation")
+    plan = _place(s, roles, layouts[7])  # Content with Caption: ô lớn + ô chú thích nhỏ
+    where = {p.block_id: p.placeholder_idx for p in plan.placements}
+    assert where[cite] == -1
+
+
+def test_short_citation_still_uses_small_box(template_path, tmp_path):
+    from autoslide.analyze import _guess_roles, _place
+    slides = extract_deck(_deck_with(tmp_path, ["One", "Two"], "Smith J. J Test 2020;1:1", pic=False))
+    layouts = read_layouts(template_path)
+    s = slides[0]
+    roles = _guess_roles(s)
+    cite = next(b.id for b in s.blocks if roles[b.id] == "citation")
+    where = {p.block_id: p.placeholder_idx for p in _place(s, roles, layouts[7]).placements}
+    assert where[cite] != -1
+
+
+def test_continuation_slide_uses_text_only_layout(template_path, tmp_path):
+    from autoslide.build import build_deck
+    from autoslide.build_media import MediaPlacer
+    from autoslide.model import BlockRole, Placement, SlidePlan
+    bullets = [f"Bullet {i} with a reasonably long synthetic sentence for testing" for i in range(10)]
+    deck = _deck_with(tmp_path, bullets, "Smith J. J Test 2020;1:1")
+    s = extract_deck(deck)[0]
+    kinds = {b.id: b.kind for b in s.blocks}
+    ids = [b.id for b in s.blocks]
+    plan = SlidePlan(layout_index=8, roles=[BlockRole(block_id=i, role="title" if i == ids[0] else
+                                                      ("other" if kinds[i] == "picture" else "body")) for i in ids],
+                     placements=[Placement(block_id=i, placeholder_idx=0 if i == ids[0] else
+                                           (1 if kinds[i] == "picture" else 2)) for i in ids])
+    out = tmp_path / "o.pptx"
+    res = build_deck(template_path, [s], [plan], out, media=MediaPlacer(Presentation(deck)))
+    assert len(res.slides) >= 2
+    from pptx.enum.shapes import PP_PLACEHOLDER
+    later = Presentation(out).slides[1]
+    assert not any(ph.placeholder_format.type == PP_PLACEHOLDER.PICTURE
+                   for ph in later.slide_layout.placeholders)

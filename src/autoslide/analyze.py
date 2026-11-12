@@ -28,6 +28,8 @@ def is_footer_candidate(block: Block, slide: SourceSlide) -> bool:
     text = block_text(block).strip()
     if block.kind != "text" or len(block.paragraphs) != 1 or len(text) > 60:
         return False
+    if _CITATION_YEAR.search(text) and _CITATION_MARK.search(text):
+        return False  # trông như trích dẫn (năm + ; : et al) thì không bao giờ là footer
     no = slide.no
     if not re.search(rf"(^0*{no}(?!\d))|((?<!\d)0*{no}$)", text):  # chấp nhận "09" cho slide 9
         return False
@@ -164,8 +166,8 @@ def _place(slide: SourceSlide, roles: dict[str, str], layout: LayoutInfo) -> Sli
             idx = ph.idx if ph else -1
         elif role == "title" and title_ph:
             idx = title_ph.idx
-        elif role == "citation":
-            idx = small.idx if small else -1
+        elif role == "citation":  # ô nhỏ chỉ khi chứa vừa; không thì đặt ở ô chữ phụ đo sẵn
+            idx = small.idx if small is not None and fits(b.paragraphs, small) else -1
         else:
             idx = main.idx if main else (title_ph.idx if title_ph else -1)
         placements.append(Placement(block_id=b.id, placeholder_idx=idx))
