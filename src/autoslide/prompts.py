@@ -38,3 +38,21 @@ def plan_user(payload: dict, layouts: list[LayoutInfo], errors: list[str] | None
     if errors:
         msg += "\n\nYOUR PREVIOUS ANSWER WAS REJECTED. Fix these problems:\n- " + "\n- ".join(errors)
     return msg
+
+
+TRANSLATE_SYSTEM = """You translate presentation text for a medical audience.
+Translate faithfully, paragraph by paragraph: do not summarise, do not add or drop ideas.
+Keep EXACTLY as written (do not translate): numbers, units, percentages, p-values, confidence
+intervals, drug names, people's and authors' names, reference/citation lines, abbreviations,
+and every term in the KEEP list.
+Return ONLY JSON matching the schema, with one entry per input block_id and exactly the same
+number of paragraphs as the input block."""
+
+
+def translate_user(payload: list[dict], target_lang: str, keep_terms: list[str],
+                   errors: dict[str, list[str]] | None = None) -> str:
+    msg = (f"TARGET LANGUAGE: {target_lang}\nKEEP: {json.dumps(keep_terms, ensure_ascii=False)}\n"
+           f"BLOCKS:\n{json.dumps(payload, ensure_ascii=False)}")
+    if errors:
+        msg += "\n\nYOUR PREVIOUS ANSWER HAD PROBLEMS:\n" + json.dumps(errors, ensure_ascii=False)
+    return msg
