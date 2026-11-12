@@ -23,10 +23,10 @@ def test_pipeline_end_to_end_fake_llm(template_path, old_deck_path, tmp_path):
     assert (tmp_path / "out" / "report.txt").exists()
 
 
-def test_pipeline_translate_mode_skips_text_check_and_writes_bilingual(template_path, old_deck_path, tmp_path):
+def test_pipeline_translate_failure_keeps_original_and_writes_bilingual(template_path, old_deck_path, tmp_path):
     res = restyle(old_deck_path, template_path, tmp_path / "out", FakeLLM([]),
                   Options(target_lang="vi", add_images=False))
-    assert res.report.text_check is None
+    assert res.report.text_check is not None and res.report.text_check.ok
     assert res.bilingual is not None and res.bilingual.exists()
     assert any("giữ nguyên chữ gốc" in m for _, m in res.report.flagged)
 
@@ -68,3 +68,37 @@ def test_cli_bad_file_vietnamese_error(tmp_path, template_path):
     assert p.returncode == 1
     assert "Không đọc được file" in p.stderr
     assert "Traceback" not in p.stderr
+
+
+class EchoTranslator:
+    """Giả lập AI: lập kế hoạch thì lỗi (dùng dự phòng), dịch thì thêm 'VI ' vào trước."""
+    name = "echo"
+    supports_images = False
+
+    def complete_json(self, system, user, schema, images=()):
+        import json
+        from autoslide.ai.base import LLMError
+        from autoslide.translate import TranslationBatch
+        if schema is not TranslationBatch:
+            raise LLMError("no plan")
+        payload = json.loads(user.split("BLOCKS:\n", 1)[1].split("\n\n", 1)[0])
+        return TranslationBatch(blocks=[{"block_id": b["block_id"],
+                                         "paragraphs": ["VI " + t for t in b["paragraphs"]]} for b in payload])
+
+
+def test_pipeline_translate_mode_verifies_output(template_path, old_deck_path, tmp_path):
+    res = restyle(old_deck_path, template_path, tmp_path / "out", EchoTranslator(),
+                  Options(target_lang="vi", add_images=False))
+    assert res.report.text_check is not None
+    assert res.report.text_check.ok, res.report.text_check
+
+
+def test_expected_paragraphs_swaps_translations(old_deck_path):
+    from autoslide.model import Paragraph as Pa, Run as Ru
+    from autoslide.verify import expected_paragraphs
+    slides = extract_deck(old_deck_path)
+    exp = expected_paragraphs(old_deck_path, slides, {"s2b2": [Pa([Ru("VI Why this matters")])]},
+                              {1: [Pa([Ru("VI Notes 1")])]})
+    assert "VI Why this matters" in exp and "Why this matters" not in exp
+    assert "VI Notes 1" in exp and "Notes 1" not in exp
+    assert "Thank you" in exp

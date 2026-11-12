@@ -252,7 +252,7 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
 
         for bid, role in roles.items():
             if role == "footer" and bid in blocks:
-                result.dropped_texts |= {p.text for p in blocks[bid].paragraphs}
+                result.dropped_texts |= {p.text for p in paras_of(bid)}
 
         # slide section khi đổi chương
         labels = [bid for bid, r in roles.items() if r == "section_label" and bid in blocks]

@@ -59,8 +59,10 @@ class TextCheck:
 def verify_text(source: Path, output: Path, *, dropped: set[str],
                 allowed_suffixes: tuple[str, ...],
                 split_pieces: dict[str, list[str]] | None = None,
-                allowed_extra: set[str] | None = None) -> TextCheck:
-    src = deck_paragraphs(source)
+                allowed_extra: set[str] | None = None,
+                expected: set[str] | None = None) -> TextCheck:
+    """So chữ file kết quả với file nguồn (hoặc với tập `expected` khi đã dịch)."""
+    src = expected if expected is not None else deck_paragraphs(source)
     out = deck_paragraphs(output)
     for suf in allowed_suffixes:
         s = normalize(suf)
@@ -77,6 +79,17 @@ def verify_text(source: Path, output: Path, *, dropped: set[str],
         missing.append(t)
     extra = sorted(out - src - pieces_used - {normalize(x) for x in (allowed_extra or set())})
     return TextCheck(missing=missing, extra=extra)
+
+
+def expected_paragraphs(source: Path, slides, texts: dict, notes_tr: dict) -> set[str]:
+    """Tập đoạn mong đợi sau khi dịch: khối nào đã dịch thì lấy bản dịch, còn lại giữ bản gốc."""
+    out: set[str] = set()
+    for s in slides:
+        for b in s.blocks:
+            out |= {normalize(p.text) for p in texts.get(b.id, b.paragraphs)}
+        out |= {normalize(p.text) for p in notes_tr.get(s.no, s.notes)}
+    out.discard("")
+    return out
 
 
 def _numbers(s: str) -> Counter:

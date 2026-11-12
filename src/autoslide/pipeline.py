@@ -18,7 +18,7 @@ from .model import SourceSlide
 from .render import RenderError, find_soffice, pdf_to_pngs, to_pdf
 from .template import TemplateError, read_layouts
 from .translate import translate_deck, write_bilingual
-from .verify import TextCheck, verify_text
+from .verify import TextCheck, expected_paragraphs, verify_text
 
 _VI_CHARS = re.compile(r"[ăâđêôơưáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ]", re.I)
 NO_RENDER_MSG = "Không tạo được ảnh xem trước vì máy chưa cài LibreOffice"
@@ -51,7 +51,8 @@ class Report:
         if self.text_check is None:
             out.append("Kiểm tra chữ: bỏ qua (đã dịch sang ngôn ngữ khác — xem file đối chiếu song ngữ).")
         elif self.text_check.ok:
-            out.append("Kiểm tra chữ: ĐẠT — không mất, không thêm, không đổi chữ nào.")
+            out.append("Kiểm tra chữ: ĐẠT — không mất, không thêm, không đổi chữ nào"
+                       " (so với bản gốc, hoặc với bản dịch nếu có dịch).")
         else:
             out.append("Kiểm tra chữ: CHƯA ĐẠT — xem các dòng 'Thiếu chữ' / 'Thừa chữ' bên dưới.")
         out += ["", "Slide bị chia (vì nhiều chữ):"]
@@ -157,14 +158,13 @@ def restyle(source: Path, template: Path, out_dir: Path, llm: LLM, options: Opti
                        media=MediaPlacer(Presentation(str(source))), extra_images=chosen)
     flagged += built.flagged
 
-    check = None
-    if not options.target_lang:
-        progress("Đang kiểm tra chữ…")
-        check = verify_text(source, out_pptx, dropped=built.dropped_texts, allowed_suffixes=(cont_suffix,),
-                            split_pieces=built.split_pieces,
-                            allowed_extra={c.credit_line for c in chosen.values()})
-        flagged += [(0, f"Thiếu chữ: {t}") for t in check.missing]
-        flagged += [(0, f"Thừa chữ: {t}") for t in check.extra]
+    progress("Đang kiểm tra chữ…")
+    expected = expected_paragraphs(source, slides, texts, notes_tr) if options.target_lang else None
+    check = verify_text(source, out_pptx, dropped=built.dropped_texts, allowed_suffixes=(cont_suffix,),
+                        split_pieces=built.split_pieces,
+                        allowed_extra={c.credit_line for c in chosen.values()}, expected=expected)
+    flagged += [(0, f"Thiếu chữ: {t}") for t in check.missing]
+    flagged += [(0, f"Thừa chữ: {t}") for t in check.extra]
 
     pdf, previews = None, []
     if options.export_pdf or options.previews:
