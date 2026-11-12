@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from .images import ChosenImage
 
 MEDIA_KINDS = ("picture", "table", "group", "chart", "other")
+TIGHT = 0.85  # hệ số chiều cao ô chữ khi chia lại slide bị tràn
 OVERFLOW_MSG = "Có đoạn quá dài, không chia nhỏ hơn được — cần xem lại"
 NO_MEDIA_MSG = "Chưa chép được hình/bảng sang slide mới"
 HANDMADE_MSG = "Hình/biểu đồ vẽ tay được chép nguyên — nên xem lại"
@@ -43,6 +44,13 @@ class BuildResult:
     section_slides: list[int] = field(default_factory=list)
     flagged: list[tuple[int, str]] = field(default_factory=list)
     split_pieces: dict[str, list[str]] = field(default_factory=dict)
+
+    def output_sources(self) -> list[int | None]:
+        """Số slide gốc của từng slide trong file kết quả (None = slide chương chèn thêm)."""
+        secs = set(self.section_slides)
+        it = iter(self.slides)
+        return [None if i in secs else next(it).source_no
+                for i in range(1, len(self.slides) + len(self.section_slides) + 1)]
 
 
 # ---------- ghi chữ ----------
@@ -269,7 +277,9 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
                notes: dict[int, list[Paragraph]] | None = None,
                cont_suffix: str = " (tiếp)", section_layout: int | None = None,
                media: "MediaPlacer | None" = None,
-               extra_images: "dict[int, ChosenImage] | None" = None) -> BuildResult:
+               extra_images: "dict[int, ChosenImage] | None" = None,
+               tight: set[int] | None = None) -> BuildResult:
+    """`tight`: các slide gốc bị phát hiện tràn chữ khi render — chia với ô chữ thấp hơn 15%."""
     texts = texts or {}
     notes = notes or {}
     extra_images = extra_images or {}
@@ -347,6 +357,8 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
         main_has_text = main is not None and (main.idx in groups or main.idx in groups_after)
         eff, region, free_box = _plan_geometry(media_targets if media is not None else [], phs, area,
                                                main, main_has_text, free_text, small_pt)
+        if tight and src.no in tight:
+            eff = {i: replace(p, height=int(p.height * TIGHT)) if p.kind == "body" else p for i, p in eff.items()}
         title_idx = next((i for i, p in phs.items() if p.kind == "title"), None)
         pages, overflow = _paginate(groups, eff, result, src.no)
         if groups_after:

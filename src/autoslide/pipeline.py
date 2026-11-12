@@ -17,12 +17,13 @@ from .cache import DEFAULT_DIR as DEFAULT_CACHE_DIR, PlanCache
 from .extract import block_text, extract_deck
 from .images import choose_images, write_credits
 from .model import SourceSlide
-from .render import RenderError, find_soffice, pdf_to_pngs, to_pdf
+from .render import RenderError, find_overflows, find_soffice, pdf_to_pngs, to_pdf
 from .template import TemplateError, open_presentation, read_layouts
 from .translate import translate_deck, write_bilingual
 from .verify import TextCheck, expected_paragraphs, verify_text
 
 _VI_CHARS = re.compile(r"[ăâđêôơưáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ]", re.I)
+OVERFLOW_RENDER_MSG = "Chữ vẫn tràn khung trên bản render — cần xem lại"
 NO_RENDER_MSG = "Không tạo được ảnh xem trước vì máy chưa cài LibreOffice"
 
 
@@ -159,35 +160,44 @@ def restyle(source: Path, template: Path, out_dir: Path, llm: LLM, options: Opti
         if credits:
             credits_path = write_credits(out_dir / "images" / "credits.txt", credits)
 
-    progress("Đang dựng slide mới…")
     out_pptx = out_dir / f"{source.stem}-moi.pptx"
-    built = build_deck(template, slides, plans, out_pptx, texts=texts, notes=notes_tr,
-                       cont_suffix=cont_suffix, section_layout=section_layout,
-                       media=MediaPlacer(Presentation(str(source))), extra_images=chosen)
-    flagged += built.flagged
-
-    progress("Đang kiểm tra chữ…")
     expected = expected_paragraphs(source, slides, texts, notes_tr) if options.target_lang else None
-    check = verify_text(source, out_pptx, dropped=built.dropped_texts, allowed_suffixes=(cont_suffix,),
-                        split_pieces=built.split_pieces,
-                        allowed_extra={c.credit_line for c in chosen.values()}, expected=expected)
+    tight: set[int] = set()
+    pdf, previews = None, []
+    for attempt in range(2):
+        progress("Đang dựng slide mới…" if attempt == 0 else "Đang chia lại các slide bị tràn chữ…")
+        built = build_deck(template, slides, plans, out_pptx, texts=texts, notes=notes_tr,
+                           cont_suffix=cont_suffix, section_layout=section_layout,
+                           media=MediaPlacer(Presentation(str(source))), extra_images=chosen, tight=tight)
+        progress("Đang kiểm tra chữ…")
+        check = verify_text(source, out_pptx, dropped=built.dropped_texts, allowed_suffixes=(cont_suffix,),
+                            split_pieces=built.split_pieces,
+                            allowed_extra={c.credit_line for c in chosen.values()}, expected=expected)
+        overflowing: set[int] = set()
+        render_flags: list[tuple[int, str]] = []
+        if options.export_pdf or options.previews:
+            if find_soffice() is None:
+                render_flags.append((0, NO_RENDER_MSG))
+            else:
+                progress("Đang tạo ảnh xem trước và soát chữ tràn…")
+                try:
+                    pdf_dir = out_dir if options.export_pdf else out_dir / "_render"
+                    tmp_pdf = to_pdf(out_pptx, pdf_dir)
+                    sources = built.output_sources()
+                    overflowing = {sources[i - 1] for i in find_overflows(out_pptx, tmp_pdf)
+                                   if 0 < i <= len(sources) and sources[i - 1] is not None}
+                    if options.previews:
+                        previews = pdf_to_pngs(tmp_pdf, out_dir / "xem-truoc")
+                    pdf = tmp_pdf if options.export_pdf else None
+                except RenderError as e:
+                    render_flags.append((0, str(e)))
+        if not overflowing - tight or attempt == 1:
+            break
+        tight |= overflowing
+    flagged += built.flagged + render_flags
+    flagged += [(no, OVERFLOW_RENDER_MSG) for no in sorted(overflowing)]
     flagged += [(0, f"Thiếu chữ: {t}") for t in check.missing]
     flagged += [(0, f"Thừa chữ: {t}") for t in check.extra]
-
-    pdf, previews = None, []
-    if options.export_pdf or options.previews:
-        if find_soffice() is None:
-            flagged.append((0, NO_RENDER_MSG))
-        else:
-            progress("Đang tạo ảnh xem trước…")
-            try:
-                pdf_dir = out_dir if options.export_pdf else out_dir / "_render"
-                tmp_pdf = to_pdf(out_pptx, pdf_dir)
-                if options.previews:
-                    previews = pdf_to_pngs(tmp_pdf, out_dir / "xem-truoc")
-                pdf = tmp_pdf if options.export_pdf else None
-            except RenderError as e:
-                flagged.append((0, str(e)))
 
     parts: dict[int, int] = {}
     for b in built.slides:
