@@ -25,13 +25,17 @@ class TranslationBatch(BaseModel):
     blocks: list[TranslatedBlock]
 
 
+def _common(runs: list[Run], attr: str):
+    """Giá trị định dạng chỉ được giữ khi mọi run (có chữ) đều giống nhau."""
+    vals = {getattr(r, attr) for r in runs if r.text.strip()}
+    return vals.pop() if len(vals) == 1 else None
+
+
 def _to_paragraphs(original: list[Paragraph], texts: list[str]) -> list[Paragraph]:
     out = []
     for p, t in zip(original, texts):
-        first = p.runs[0] if p.runs else Run("")
-        out.append(Paragraph(runs=[Run(t, bold=first.bold, italic=first.italic,
-                                       underline=first.underline, baseline=first.baseline)],
-                             level=p.level))
+        fmt = {a: _common(p.runs, a) for a in ("bold", "italic", "underline", "baseline")}
+        out.append(Paragraph(runs=[Run(t, **fmt)], level=p.level))
     return out
 
 

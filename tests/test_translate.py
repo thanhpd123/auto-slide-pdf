@@ -80,3 +80,15 @@ def test_build_with_translations_places_translated_text(template_path, old_deck_
     paras = deck_paragraphs(out)
     assert "VI Why this matters" in paras and "Why this matters" not in paras
     assert "VI Notes 2" in paras
+
+
+def test_translation_does_not_spread_first_run_format():
+    from autoslide.model import Paragraph, Run
+    from autoslide.translate import _to_paragraphs
+    sup = Paragraph([Run("2", baseline=30000), Run(" footnote text")])
+    bold = Paragraph([Run("Note:", bold=True), Run(" normal")])
+    allb = Paragraph([Run("All", bold=True), Run(" bold", bold=True)])
+    out = _to_paragraphs([sup, bold, allb], ["2 chú thích", "Lưu ý: thường", "Tất cả đậm"])
+    assert out[0].runs[0].baseline is None
+    assert out[1].runs[0].bold is None
+    assert out[2].runs[0].bold is True
