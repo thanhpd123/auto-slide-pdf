@@ -8,6 +8,7 @@ from pydantic import BaseModel, ValidationError
 
 from .ai.base import LLM, LLMError
 from .extract import block_text
+from .fit import fits, split_to_fit
 from .model import LINE_BREAK, Block, BlockRole, LayoutInfo, Placement, PlaceholderInfo, SlidePlan, SourceSlide
 from .prompts import PLAN_CHOICE_SYSTEM
 
@@ -16,7 +17,8 @@ if TYPE_CHECKING:
 
 MEDIA = ("picture", "table", "group", "chart", "other")
 _LABEL = re.compile(r"^\d{1,2}\s*(?:[·\-–]|\.(?=\s))\s*[^\d\s]")
-_STAT = re.compile(r"^[<>≈~]?\s*\d[\d.,]*\s*(%|x|×)?$")
+# số nổi bật: "45%", "1,249", "×3", "123 M", "2.5 tỷ" (con số + đơn vị ngắn tuỳ chọn)
+_STAT = re.compile(r"^[<>≈~×x]?\s*\d[\d.,]*\s*(%|x|×|[A-Za-zÀ-ỹ]{1,5})?\+?$")
 _CITATION_YEAR = re.compile(r"(19|20)\d\d")
 _CITATION_MARK = re.compile(r";|:|et al", re.I)
 
@@ -27,7 +29,7 @@ def is_footer_candidate(block: Block, slide: SourceSlide) -> bool:
     if block.kind != "text" or len(block.paragraphs) != 1 or len(text) > 60:
         return False
     no = slide.no
-    if not re.search(rf"(^{no}(?!\d))|((?<!\d){no}$)", text):
+    if not re.search(rf"(^0*{no}(?!\d))|((?<!\d)0*{no}$)", text):  # chấp nhận "09" cho slide 9
         return False
     h = slide.height or 1
     return block.top + block.height >= 0.85 * h or block.top <= 0.10 * h
@@ -224,8 +226,30 @@ def _place_cards(slide: SourceSlide, roles: dict[str, str], layout: LayoutInfo,
         main = max(target, key=_area)
         head = target[0] if len(target) > 1 and target[0] is not main else None
         for j, b in enumerate(blocks):
-            use_head = head is not None and j == 0 and len(block_text(b)) <= 60
+            use_head = head is not None and j == 0 and len(block_text(b)) <= 60 and fits(b.paragraphs, head)
             where[b.id] = head.idx if use_head else main.idx
+    placements = [Placement(block_id=p.block_id, placeholder_idx=where.get(p.block_id, p.placeholder_idx))
+                  for p in base.placements]
+    return base.model_copy(update={"placements": placements})
+
+
+def _place_spread(slide: SourceSlide, roles: dict[str, str], layout: LayoutInfo) -> SlidePlan:
+    """Rải chữ thân bài lần lượt qua các ô của layout (trên → dưới, trái → phải): ô đầy thì sang ô sau."""
+    base = _place(slide, roles, layout)
+    bodies = sorted((p for p in layout.placeholders if p.kind == "body"), key=lambda p: (p.left, p.top))
+    if len(bodies) < 2:
+        return base
+    blocks = {b.id: b for b in slide.blocks}
+    movable = [pl.block_id for pl in base.placements
+               if blocks[pl.block_id].kind == "text" and roles[pl.block_id] in _CARD_ROLES]
+    where: dict[str, int] = {}
+    k, current = 0, []
+    for bid in movable:
+        paras = blocks[bid].paragraphs
+        while k < len(bodies) - 1 and current and not fits(current + paras, bodies[k]):
+            k, current = k + 1, []
+        where[bid] = bodies[k].idx
+        current = current + paras
     placements = [Placement(block_id=p.block_id, placeholder_idx=where.get(p.block_id, p.placeholder_idx))
                   for p in base.placements]
     return base.model_copy(update={"placements": placements})
@@ -238,30 +262,53 @@ Regen = Callable[[dict[str, str]], SlidePlan]
 
 def _options(slide: SourceSlide, layouts: list[LayoutInfo],
              roles: dict[str, str]) -> list[tuple[SlidePlan, Regen]]:
-    gens: list[Regen] = []
+    # thứ tự = thứ tự ưu tiên khi số slide bằng nhau: bố cục hợp ý nghĩa slide trước
+    best = _choose_layout(slide, roles, layouts)
+    gens: list[Regen] = [lambda r, l=best: _place(slide, r, l),
+                         lambda r, l=best: _place_spread(slide, r, l)]
     if _card_columns(slide, roles):
         for l in _column_layouts(layouts)[:1]:
             gens.append(lambda r, l=l: _place_cards(slide, r, l, _card_columns(slide, r) or []))
-    best = _choose_layout(slide, roles, layouts)
-    gens.append(lambda r, l=best: _place(slide, r, l))
     has_pic = any(b.kind == "picture" for b in slide.blocks)
     alts = [l for l in layouts if "title" in _kinds(l) and "body" in _kinds(l)
             and ("picture" in _kinds(l)) == has_pic]
     for l in sorted(alts, key=lambda l: -_area(_best_body(l))):
         gens.append(lambda r, l=l: _place(slide, r, l))
-    out: list[tuple[SlidePlan, Regen]] = []
-    seen: set[int] = set()
-    for g in gens:
+        gens.append(lambda r, l=l: _place_spread(slide, r, l))
+    by_layout: dict[int, tuple[int, tuple, SlidePlan, Regen]] = {}
+    for order, g in enumerate(gens):
         plan = g(roles)
-        if plan.layout_index in seen or validate_plan(plan, slide, layouts):
+        if validate_plan(plan, slide, layouts):
             continue
-        seen.add(plan.layout_index)
-        out.append((plan, g))
-        if len(out) == 3:
-            break
-    if not out:  # luôn có ít nhất một phương án
-        out.append((_place(slide, roles, best), lambda r, l=best: _place(slide, r, l)))
-    return out
+        score = estimated_pages(plan, slide, layouts)
+        prev = by_layout.get(plan.layout_index)
+        if prev is None or score < prev[1]:
+            by_layout[plan.layout_index] = (prev[0] if prev else order, score, plan, g)
+    if not by_layout:  # luôn có ít nhất một phương án
+        return [(_place(slide, roles, best), lambda r, l=best: _place(slide, r, l))]
+    # code thử từng bố cục: ít slide nhất, không tràn, xếp trước (giữ thứ tự ưu tiên khi bằng nhau)
+    ranked = sorted(by_layout.values(), key=lambda t: (t[1], t[0]))
+    return [(plan, g) for _, _, plan, g in ranked][:3]
+
+
+def estimated_pages(plan: SlidePlan, slide: SourceSlide, layouts: list[LayoutInfo]) -> tuple[int, int]:
+    """(số đoạn không chia nổi, số slide cần dùng) khi đổ chữ theo phương án này."""
+    phs = {p.idx: p for p in layouts[plan.layout_index].placeholders}
+    blocks = {b.id: b for b in slide.blocks}
+    groups: dict[int, list] = {}
+    for pl in plan.placements:
+        b = blocks.get(pl.block_id)
+        ph = phs.get(pl.placeholder_idx)
+        if b is not None and b.kind == "text" and ph is not None and ph.kind == "body":
+            groups.setdefault(ph.idx, []).extend(b.paragraphs)
+    pages, stuck = 1, 0
+    for idx, paras in groups.items():
+        if fits(paras, phs[idx]):
+            continue
+        split, over = split_to_fit(paras, phs[idx])
+        pages = max(pages, len(split))
+        stuck += int(over)
+    return stuck, pages
 
 
 def candidates(slide: SourceSlide, layouts: list[LayoutInfo]) -> list[SlidePlan]:

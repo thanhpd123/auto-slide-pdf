@@ -94,3 +94,82 @@ def test_card_slide_uses_side_by_side_layout(template_path, tmp_path):
     right_ids = {where[i] for i, t in text.items() if t.startswith("Card 1")}
     assert left_ids and right_ids and not (left_ids & right_ids)
     assert validate_plan(plan, slides[0], layouts) == []
+
+
+def test_options_ranked_by_fewest_pages(template_path, old_deck_path):
+    from autoslide.analyze import estimated_pages
+    slides, layouts = _ctx(template_path, old_deck_path)
+    for s in slides:
+        cands = candidates(s, layouts)
+        scores = [estimated_pages(c, s, layouts) for c in cands]
+        assert scores[0] == min(scores), (s.no, scores)
+
+
+def _long_head_card_deck(tmp_path):
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    _box(s, 0.5, 0.4, 10, 0.9, ["Two long columns"], size=32)
+    for x in (0.5, 6.8):
+        for k, y in enumerate((1.8, 3.4, 5.0)):
+            text = "Heading text that is fairly long but under sixty" if k == 0 else " ".join(["longword"] * 18) + f" {k}"
+            _box(s, x, y, 5.5, 1.2, [text], size=14)
+    path = tmp_path / "longcards.pptx"
+    prs.save(path)
+    return path
+
+
+def test_card_head_placeholder_only_when_it_fits(template_path, tmp_path):
+    from autoslide.analyze import _column_layouts, _guess_roles, _place_cards, _card_columns
+    from autoslide.fit import fits
+    slides = extract_deck(_long_head_card_deck(tmp_path))
+    layouts = read_layouts(template_path)
+    s = slides[0]
+    roles = _guess_roles(s)
+    blocks = {b.id: b for b in s.blocks}
+    for layout in _column_layouts(layouts):
+        plan = _place_cards(s, roles, layout, _card_columns(s, roles))
+        phs = {p.idx: p for p in layout.placeholders}
+        for pl in plan.placements:
+            ph = phs.get(pl.placeholder_idx)
+            if ph is not None and ph.kind == "body" and ph is not max(
+                    (p for p in layout.placeholders if p.kind == "body" and abs(p.left - ph.left) < 1e5),
+                    key=lambda p: p.width * p.height):
+                assert fits(blocks[pl.block_id].paragraphs, ph), (layout.name, pl.block_id)
+
+
+def _multi_box_title_template(tmp_path):
+    """Template mặc định, layout 0 (tiêu đề) được thêm 2 ô chữ nhỏ dưới ô phụ đề."""
+    import copy
+    from fixtures_builder import make_template
+    tpl = make_template(tmp_path / "mt.pptx")
+    prs = Presentation(tpl)
+    layout = prs.slide_layouts[0]
+    sub = next(ph for ph in layout.placeholders if ph.placeholder_format.idx == 1)
+    sub.left, sub.top, sub.width, sub.height = Inches(1.5), Inches(4.0), Inches(9), Inches(1.0)
+    A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    for k, top in ((10, 5.1), (11, 6.2)):
+        el = copy.deepcopy(sub._element)
+        el.find(".//{http://schemas.openxmlformats.org/presentationml/2006/main}ph").set("idx", str(k))
+        el.find(".//" + A + "off").set("y", str(int(Inches(top))))
+        layout.shapes._spTree.append(el)
+    prs.save(tpl)
+    return tpl
+
+
+def test_title_slide_spreads_lines_over_small_boxes(tmp_path):
+    from autoslide.analyze import estimated_pages
+    tpl = _multi_box_title_template(tmp_path)
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    _box(s, 1, 1.5, 10, 1.2, ["Synthetic Talk Title"], size=40)
+    for y, t in ((3.5, "Presenter Name, MD"), (4.2, "Department of Testing"), (4.9, "Some City, 2030")):
+        _box(s, 1, y, 8, 0.5, [t], size=16)
+    deck = tmp_path / "title.pptx"
+    prs.save(deck)
+    slide = extract_deck(deck)[0]
+    layouts = read_layouts(tpl)
+    plan = fallback_plan(slide, layouts)
+    assert plan.layout_index == 0
+    assert estimated_pages(plan, slide, layouts) == (0, 1)

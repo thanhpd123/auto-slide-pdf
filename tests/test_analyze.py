@@ -119,3 +119,23 @@ def test_numbered_reference_is_citation_not_section_label():
               _text_block("s9b2", "1. Smith J, Doe A et al. J Test 2020;12:34-56", 2000000, 12)]
     roles = _guess_roles(SourceSlide(no=9, blocks=blocks, notes=[], width=12192000, height=6858000))
     assert roles["s9b2"] == "citation"
+
+
+def test_footer_with_zero_padded_slide_number():
+    from autoslide.analyze import _guess_roles
+    from autoslide.model import SourceSlide
+    blocks = [_text_block("s9b1", "Heading", 600000, 32),
+              _text_block("s9b2", "Body line", 2000000, 18),
+              _text_block("s9b3", "CONF 2030 · 09", 6500000, 10)]
+    roles = _guess_roles(SourceSlide(no=9, blocks=blocks, notes=[], width=12192000, height=6858000))
+    assert roles["s9b3"] == "footer"
+
+
+def test_big_number_with_unit_letter_is_stat_not_title():
+    from autoslide.analyze import _guess_roles
+    from autoslide.model import SourceSlide
+    blocks = [_text_block("s5b1", "Real heading here", 600000, 28),
+              _text_block("s5b2", "123 M", 1500000, 48),
+              _text_block("s5b3", "people affected worldwide", 2300000, 16)]
+    roles = _guess_roles(SourceSlide(no=5, blocks=blocks, notes=[], width=12192000, height=6858000))
+    assert roles["s5b2"] == "stat" and roles["s5b1"] == "title"
