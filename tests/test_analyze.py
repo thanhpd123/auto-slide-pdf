@@ -3,7 +3,7 @@ from plans import fixture_plans
 from autoslide.ai.base import LLMError
 from autoslide.ai.fake import FakeLLM
 from autoslide.analyze import (fallback_plan, pick_section_layout, plan_slide,
-                               slide_payload, validate_plan)
+                               validate_plan)
 from autoslide.extract import extract_deck
 from autoslide.model import BlockRole, Placement, SlidePlan
 from autoslide.template import read_layouts
@@ -11,24 +11,6 @@ from autoslide.template import read_layouts
 
 def _ctx(template_path, old_deck_path):
     return extract_deck(old_deck_path), read_layouts(template_path)
-
-
-def test_plan_slide_accepts_valid_ai_plan(template_path, old_deck_path):
-    slides, layouts = _ctx(template_path, old_deck_path)
-    good = fixture_plans()[1]
-    llm = FakeLLM([good])
-    plan, used_fallback = plan_slide(llm, slides[1], layouts)
-    assert plan == good and used_fallback is False and len(llm.calls) == 1
-
-
-def test_plan_slide_retries_then_succeeds(template_path, old_deck_path):
-    slides, layouts = _ctx(template_path, old_deck_path)
-    bad = fixture_plans()[1].model_copy(deep=True)
-    bad.placements.append(Placement(block_id="s2b99", placeholder_idx=1))
-    llm = FakeLLM([bad, fixture_plans()[1]])
-    plan, used_fallback = plan_slide(llm, slides[1], layouts)
-    assert used_fallback is False and len(llm.calls) == 2
-    assert "s2b99" in llm.calls[1][1]
 
 
 def test_plan_slide_falls_back_after_retries(template_path, old_deck_path):
@@ -87,13 +69,6 @@ def test_fallback_plan_ignores_layout_names(tmp_path, old_deck_path):
 def test_pick_section_layout(template_path):
     layouts = read_layouts(template_path)
     assert layouts[pick_section_layout(layouts)].name == "Section Header"
-
-
-def test_payload_truncates_text(old_deck_path):
-    s3 = extract_deck(old_deck_path)[2]
-    payload = slide_payload(s3)
-    assert all(len(b["text"]) <= 200 for b in payload["blocks"])
-    assert {b["id"] for b in payload["blocks"]} == {b.id for b in s3.blocks}
 
 
 def _text_block(bid, text, top, font=18, left=0):

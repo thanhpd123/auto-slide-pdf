@@ -3,41 +3,19 @@ from __future__ import annotations
 
 import json
 
-from .model import LayoutInfo
 
-PLAN_SYSTEM = """You map one slide of an existing presentation onto the layouts of a new template.
-You never write or rewrite slide text: you only refer to the existing blocks by their block_id.
-
-Return ONLY JSON matching the given schema:
-- roles: one entry per block. Roles: title, subtitle, section_label (a chapter label such as
-  "01 · INTRODUCTION" repeated on many slides), body, caption, citation (reference line: authors,
-  journal, year), stat (a big highlighted number), footer (conference name + slide number only),
-  other (pictures, tables, charts, grouped drawings).
-- layout_index: the best layout for this slide's content.
-- placements: put every block except footer and section_label into a placeholder_idx of the
-  chosen layout, in reading order. Several text blocks may share one body placeholder.
-  Use -1 for "free content area" (tables, charts, grouped drawings, or citations with no
-  small text placeholder). Never put a picture/table/chart/group into a title or body placeholder.
-- split_after_block_id: if the slide has too much text for one slide, the block after which to
-  start a second slide; otherwise null.
-- image_query: only for slides with little text and no table/chart/drawing that would benefit
-  from an illustration, a short English Wikimedia Commons search query; otherwise null.
-"""
-
-
-def plan_user(payload: dict, layouts: list[LayoutInfo], errors: list[str] | None = None) -> str:
-    lay = [{"layout_index": l.index, "name": l.name,
-            "placeholders": [{"placeholder_idx": p.idx, "kind": p.kind,
-                              "box_pct": [round(p.left / 9144e2, 1), round(p.top / 9144e2, 1),
-                                          round(p.width / 9144e2, 1), round(p.height / 9144e2, 1)],
-                              "font_pt": p.font_pt} for p in l.placeholders]}
-           for l in layouts if l.placeholders]
-    msg = "SLIDE:\n" + json.dumps(payload, ensure_ascii=False) + \
-          "\n\nTEMPLATE LAYOUTS (box in inches: left, top, width, height):\n" + \
-          json.dumps(lay, ensure_ascii=False)
-    if errors:
-        msg += "\n\nYOUR PREVIOUS ANSWER WAS REJECTED. Fix these problems:\n- " + "\n- ".join(errors)
-    return msg
+PLAN_CHOICE_SYSTEM = """You help lay out one slide of an existing presentation on a new template.
+The program has already analysed the slide and prepared numbered layout OPTIONS. Your job is small:
+1. option: the number of the option that best fits the content (1 if unsure).
+2. role_fixes: ONLY if a guessed role is clearly wrong, give the corrected role for that block_id.
+   Roles: title, subtitle, section_label (chapter label repeated on many slides), body, caption,
+   citation (reference: authors, journal, year), stat (big highlighted number), footer (conference
+   name + slide number only), other (pictures, tables, drawings). Never mark real content as footer.
+3. split_after_block_id: only if the slide clearly holds too much for one slide, the block after
+   which a second slide should start; otherwise null.
+4. image_query: only for a slide with little text and no table/drawing that would benefit from a
+   photo, a short English Wikimedia Commons search query; otherwise null.
+Never rewrite any text. Return ONLY JSON matching the schema."""
 
 
 TRANSLATE_SYSTEM = """You translate presentation text for a medical audience.

@@ -2,29 +2,20 @@
 from __future__ import annotations
 
 import re
+from typing import Callable
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from .ai.base import LLM, LLMError
 from .extract import block_text
-from .model import Block, BlockRole, LayoutInfo, Placement, PlaceholderInfo, SlidePlan, SourceSlide
-from .prompts import PLAN_SYSTEM, plan_user
+from .model import LINE_BREAK, Block, BlockRole, LayoutInfo, Placement, PlaceholderInfo, SlidePlan, SourceSlide
+from .prompts import PLAN_CHOICE_SYSTEM
 
 MEDIA = ("picture", "table", "group", "chart", "other")
 _LABEL = re.compile(r"^\d{1,2}\s*(?:[·\-–]|\.(?=\s))\s*[^\d\s]")
 _STAT = re.compile(r"^[<>≈~]?\s*\d[\d.,]*\s*(%|x|×)?$")
 _CITATION_YEAR = re.compile(r"(19|20)\d\d")
 _CITATION_MARK = re.compile(r";|:|et al", re.I)
-
-
-def slide_payload(slide: SourceSlide) -> dict:
-    W, H = slide.width or 1, slide.height or 1
-    return {"slide_no": slide.no, "blocks": [
-        {"id": b.id, "kind": b.kind,
-         "box_pct": [round(100 * b.left / W), round(100 * b.top / H),
-                     round(100 * b.width / W), round(100 * b.height / H)],
-         "font_pt": b.font_pt, "text": block_text(b)[:200]}
-        for b in slide.blocks]}
 
 
 def is_footer_candidate(block: Block, slide: SourceSlide) -> bool:
@@ -150,9 +141,8 @@ def _choose_layout(slide: SourceSlide, roles: dict[str, str], layouts: list[Layo
     return max(with_body, key=lambda l: (_area(_best_body(l)), -sum(k == "body" for k in _kinds(l))))
 
 
-def fallback_plan(slide: SourceSlide, layouts: list[LayoutInfo]) -> SlidePlan:
-    roles = _guess_roles(slide)
-    layout = _choose_layout(slide, roles, layouts)
+def _place(slide: SourceSlide, roles: dict[str, str], layout: LayoutInfo) -> SlidePlan:
+    """Đặt khối vào layout theo vai trò: tiêu đề → title, trích dẫn → ô nhỏ, còn lại → ô thân bài lớn."""
     title_ph = next((p for p in layout.placeholders if p.kind == "title"), None)
     main = _best_body(layout)
     small = min((p for p in layout.placeholders if p.kind == "body" and p is not main),
@@ -178,20 +168,169 @@ def fallback_plan(slide: SourceSlide, layouts: list[LayoutInfo]) -> SlidePlan:
                      layout_index=layout.index, placements=placements)
 
 
+# ---------- slide kiểu thẻ (nhiều ô xếp cột) ----------
+
+_CARD_ROLES = ("body", "stat", "caption", "subtitle")
+
+
+def _card_columns(slide: SourceSlide, roles: dict[str, str]) -> list[list[Block]] | None:
+    """Gom các khối chữ thân bài thành cột theo vị trí ngang; None nếu không giống slide thẻ."""
+    cards = [b for b in slide.blocks if b.kind == "text" and roles[b.id] in _CARD_ROLES]
+    if len(cards) < 3:
+        return None
+    cols: list[list[Block]] = []
+    for b in sorted(cards, key=lambda b: b.left):
+        if cols and b.left < max(x.left + x.width for x in cols[-1]) - 0.02 * slide.width:
+            cols[-1].append(b)
+        else:
+            cols.append([b])
+    if len(cols) < 2:
+        return None
+    return [sorted(c, key=lambda b: b.top) for c in cols]
+
+
+def _ph_columns(layout: LayoutInfo) -> list[list[PlaceholderInfo]]:
+    cols: list[list[PlaceholderInfo]] = []
+    for p in sorted((p for p in layout.placeholders if p.kind == "body"), key=lambda p: p.left):
+        if cols and p.left < max(x.left + x.width for x in cols[-1]):
+            cols[-1].append(p)
+        else:
+            cols.append([p])
+    return [sorted(c, key=lambda p: p.top) for c in cols]
+
+
+def _column_layouts(layouts: list[LayoutInfo]) -> list[LayoutInfo]:
+    out = [l for l in layouts if "title" in _kinds(l) and len(_ph_columns(l)) >= 2
+           and not {"picture", "table", "chart"} & set(_kinds(l))]
+    return sorted(out, key=lambda l: (len(_ph_columns(l)) != 2, -sum(_area(p) for p in l.placeholders)))
+
+
+def _place_cards(slide: SourceSlide, roles: dict[str, str], layout: LayoutInfo,
+                 src_cols: list[list[Block]]) -> SlidePlan:
+    """Cột nguồn → cột ô của layout (chia đều theo thứ tự trái → phải).
+    Nếu cột ô có ô tiêu đề nhỏ phía trên: khối ngắn đầu tiên của nhóm vào đó, phần còn lại vào ô lớn."""
+    base = _place(slide, roles, layout)
+    ph_cols = _ph_columns(layout)
+    n = len(ph_cols)
+    where: dict[str, int] = {}
+    groups: dict[int, list[Block]] = {}
+    for i, col in enumerate(src_cols):
+        groups.setdefault(min(n - 1, i * n // len(src_cols)), []).extend(col)
+    for gi, blocks in groups.items():
+        target = ph_cols[gi]
+        main = max(target, key=_area)
+        head = target[0] if len(target) > 1 and target[0] is not main else None
+        for j, b in enumerate(blocks):
+            use_head = head is not None and j == 0 and len(block_text(b)) <= 60
+            where[b.id] = head.idx if use_head else main.idx
+    placements = [Placement(block_id=p.block_id, placeholder_idx=where.get(p.block_id, p.placeholder_idx))
+                  for p in base.placements]
+    return base.model_copy(update={"placements": placements})
+
+
+# ---------- phương án do code dựng ----------
+
+Regen = Callable[[dict[str, str]], SlidePlan]
+
+
+def _options(slide: SourceSlide, layouts: list[LayoutInfo],
+             roles: dict[str, str]) -> list[tuple[SlidePlan, Regen]]:
+    gens: list[Regen] = []
+    if _card_columns(slide, roles):
+        for l in _column_layouts(layouts)[:1]:
+            gens.append(lambda r, l=l: _place_cards(slide, r, l, _card_columns(slide, r) or []))
+    best = _choose_layout(slide, roles, layouts)
+    gens.append(lambda r, l=best: _place(slide, r, l))
+    has_pic = any(b.kind == "picture" for b in slide.blocks)
+    alts = [l for l in layouts if "title" in _kinds(l) and "body" in _kinds(l)
+            and ("picture" in _kinds(l)) == has_pic]
+    for l in sorted(alts, key=lambda l: -_area(_best_body(l))):
+        gens.append(lambda r, l=l: _place(slide, r, l))
+    out: list[tuple[SlidePlan, Regen]] = []
+    seen: set[int] = set()
+    for g in gens:
+        plan = g(roles)
+        if plan.layout_index in seen or validate_plan(plan, slide, layouts):
+            continue
+        seen.add(plan.layout_index)
+        out.append((plan, g))
+        if len(out) == 3:
+            break
+    if not out:  # luôn có ít nhất một phương án
+        out.append((_place(slide, roles, best), lambda r, l=best: _place(slide, r, l)))
+    return out
+
+
+def candidates(slide: SourceSlide, layouts: list[LayoutInfo]) -> list[SlidePlan]:
+    return [p for p, _ in _options(slide, layouts, _guess_roles(slide))]
+
+
+def fallback_plan(slide: SourceSlide, layouts: list[LayoutInfo]) -> SlidePlan:
+    return candidates(slide, layouts)[0]
+
+
+class PlanChoice(BaseModel):
+    option: int
+    role_fixes: list[BlockRole] = []
+    split_after_block_id: str | None = None
+    image_query: str | None = None
+
+
+def _describe(plan: SlidePlan, layouts: list[LayoutInfo]) -> str:
+    layout = layouts[plan.layout_index]
+    kinds = {p.idx: p.kind for p in layout.placeholders}
+    groups: dict[str, list[str]] = {}
+    for pl in plan.placements:
+        name = "free area" if pl.placeholder_idx == -1 else f"{kinds.get(pl.placeholder_idx)}#{pl.placeholder_idx}"
+        groups.setdefault(name, []).append(pl.block_id)
+    return f'layout "{layout.name}": ' + "; ".join(f"{k}: {', '.join(v)}" for k, v in groups.items())
+
+
+def _choice_prompt(slide: SourceSlide, roles: dict[str, str], opts, layouts, errors) -> str:
+    lines = [f"SLIDE {slide.no} BLOCKS (id | kind | role guessed by code | text):"]
+    for b in slide.blocks:
+        t = block_text(b).replace("\n", " / ").replace(LINE_BREAK, " ")[:110]
+        lines.append(f"{b.id} | {b.kind} | {roles[b.id]} | {t}")
+    lines.append("\nOPTIONS:")
+    for i, (plan, _) in enumerate(opts, start=1):
+        lines.append(f"{i}. {_describe(plan, layouts)}")
+    if errors:
+        lines.append("\nYOUR PREVIOUS ANSWER WAS REJECTED:\n- " + "\n- ".join(errors))
+    return "\n".join(lines)
+
+
 def plan_slide(llm: LLM, slide: SourceSlide, layouts: list[LayoutInfo], *,
                retries: int = 2) -> tuple[SlidePlan, bool]:
-    payload = slide_payload(slide)
+    """Code dựng tối đa 3 phương án; AI chỉ chọn một, sửa vai trò nếu cần, gợi ý chỗ chia và ảnh."""
+    roles = _guess_roles(slide)
+    opts = _options(slide, layouts, roles)
+    ids = {b.id for b in slide.blocks}
     errors: list[str] | None = None
     for _ in range(retries + 1):
         try:
-            plan = llm.complete_json(PLAN_SYSTEM, plan_user(payload, layouts, errors), SlidePlan)
+            ch = llm.complete_json(PLAN_CHOICE_SYSTEM, _choice_prompt(slide, roles, opts, layouts, errors),
+                                   PlanChoice)
         except (LLMError, ValidationError) as e:
-            errors = [f"invalid answer: {str(e)[:300]}"]
+            errors = [f"invalid answer: {str(e)[:200]}"]
             continue
+        errors = []
+        if not 1 <= ch.option <= len(opts):
+            errors.append(f"option must be between 1 and {len(opts)}")
+        new_roles = dict(roles)
+        for fix in ch.role_fixes:
+            if fix.block_id not in ids:
+                errors.append(f"unknown block_id {fix.block_id}")
+            else:
+                new_roles[fix.block_id] = fix.role
+        if errors:
+            continue
+        plan = opts[ch.option - 1][1](new_roles)
+        plan = plan.model_copy(update={"split_after_block_id": ch.split_after_block_id,
+                                       "image_query": ch.image_query or None})
         errors = validate_plan(plan, slide, layouts)
         if not errors:
             return plan, False
-    return fallback_plan(slide, layouts), True
+    return opts[0][0], True
 
 
 def pick_section_layout(layouts: list[LayoutInfo]) -> int | None:
