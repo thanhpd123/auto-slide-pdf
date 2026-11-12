@@ -80,3 +80,16 @@ def test_build_does_not_modify_inputs(template_path, old_deck_path, tmp_path):
     before = (h(template_path), h(old_deck_path))
     _build(template_path, old_deck_path, tmp_path)
     assert (h(template_path), h(old_deck_path)) == before
+
+
+def test_build_keeps_line_break(template_path, tmp_path):
+    from test_extract import _deck_with_break_and_field
+    from autoslide.analyze import fallback_plan
+    from autoslide.template import read_layouts
+    deck = _deck_with_break_and_field(tmp_path)
+    slides = extract_deck(deck)
+    out = tmp_path / "o.pptx"
+    res = build_deck(template_path, slides, [fallback_plan(slides[0], read_layouts(template_path))], out)
+    assert b"<a:br" in Presentation(out).slides[0]._element.xml.encode()
+    assert verify_text(deck, out, dropped=res.dropped_texts, allowed_suffixes=(),
+                       split_pieces=res.split_pieces).ok

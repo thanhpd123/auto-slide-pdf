@@ -11,7 +11,7 @@ from pptx.util import Pt
 
 from .build_media import content_area
 from .fit import split_to_fit
-from .model import Block, LayoutInfo, Paragraph, PlaceholderInfo, Run, SlidePlan, SourceSlide
+from .model import LINE_BREAK, Block, LayoutInfo, Paragraph, PlaceholderInfo, Run, SlidePlan, SourceSlide
 from .template import blank_from_template, read_layouts
 from .verify import normalize
 
@@ -57,6 +57,9 @@ def write_paragraphs(tf, paras: list[Paragraph], size_pt: float | None = None) -
         p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
         p.level = para.level
         for run in para.runs:
+            if run.text == LINE_BREAK:
+                p.add_line_break()
+                continue
             r = p.add_run()
             r.text = run.text
             f = r.font

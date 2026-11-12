@@ -45,3 +45,32 @@ def test_reading_order_groups_rows(tmp_path):
     prs.save(path)
     order = [block_text(b) for b in extract_deck(path)[0].blocks]
     assert order == ["first", "second", "third", "next row"]
+
+
+def _deck_with_break_and_field(tmp_path):
+    from pptx import Presentation
+    from pptx.oxml.ns import qn
+    from pptx.util import Inches
+    from lxml import etree
+    prs = Presentation()
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    tf = s.shapes.add_textbox(Inches(1), Inches(1), Inches(6), Inches(2)).text_frame
+    p = tf.paragraphs[0]
+    p.add_run().text = "Line one"
+    p.add_line_break()
+    p.add_run().text = "Line two"
+    p2 = tf.add_paragraph()
+    p2.add_run().text = "Page "
+    fld = etree.SubElement(p2._p, qn("a:fld"), id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}", type="slidenum")
+    etree.SubElement(fld, qn("a:t")).text = "7"
+    path = tmp_path / "br.pptx"
+    prs.save(path)
+    return path
+
+
+def test_extract_keeps_line_breaks_and_fields(tmp_path):
+    from autoslide.verify import normalize
+    paras = extract_deck(_deck_with_break_and_field(tmp_path))[0].blocks[0].paragraphs
+    assert normalize(paras[0].text) == "Line one Line two"
+    assert "\v" in paras[0].text
+    assert paras[1].text == "Page 7"

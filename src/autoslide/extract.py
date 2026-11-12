@@ -6,8 +6,10 @@ from pathlib import Path
 from lxml import etree
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
+from pptx.oxml.ns import qn
+from pptx.text.text import _Run as _TextRun
 
-from .model import Block, Paragraph, Run, SourceSlide
+from .model import LINE_BREAK, Block, Paragraph, Run, SourceSlide
 
 
 def _run_from(r) -> Run:
@@ -20,10 +22,30 @@ def _run_from(r) -> Run:
     return Run(text=r.text, bold=f.bold, italic=f.italic, underline=underline, baseline=baseline)
 
 
+def _field_run(fld) -> Run:
+    t = fld.find(qn("a:t"))
+    rpr = fld.find(qn("a:rPr"))
+    bold = None if rpr is None or rpr.get("b") is None else rpr.get("b") in ("1", "true")
+    return Run(text=(t.text or "") if t is not None else "", bold=bold)
+
+
+def _paragraph_runs(p) -> list[Run]:
+    """Mọi phần chữ của đoạn theo đúng thứ tự: run thường, xuống dòng mềm (a:br → ""), trường (a:fld)."""
+    runs: list[Run] = []
+    for child in p._p:
+        if child.tag == qn("a:r"):
+            runs.append(_run_from(_TextRun(child, p)))
+        elif child.tag == qn("a:br"):
+            runs.append(Run(text=LINE_BREAK))
+        elif child.tag == qn("a:fld"):
+            runs.append(_field_run(child))
+    return runs
+
+
 def _paragraphs(text_frame) -> list[Paragraph]:
     out = []
     for p in text_frame.paragraphs:
-        runs = [_run_from(r) for r in p.runs]
+        runs = _paragraph_runs(p)
         if not "".join(r.text for r in runs).strip():
             continue
         out.append(Paragraph(runs=runs, level=p.level))
