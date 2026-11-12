@@ -56,6 +56,8 @@ def validate_plan(plan: SlidePlan, slide: SourceSlide, layouts: list[LayoutInfo]
         b = blocks.get(pl.block_id)
         if b is None:
             continue
+        if pl.placeholder_idx == DRAWING:
+            continue
         if pl.placeholder_idx != -1 and pl.placeholder_idx not in phs:
             errs.append(f"placeholder_idx {pl.placeholder_idx} not in layout {plan.layout_index}")
             continue
@@ -257,6 +259,38 @@ def _place_spread(slide: SourceSlide, roles: dict[str, str], layout: LayoutInfo)
     return base.model_copy(update={"placements": placements})
 
 
+DRAWING = -2  # placeholder_idx đặc biệt: chép nguyên bố cục gốc thành một nhóm hình
+
+
+def _is_diagram(slide: SourceSlide, roles: dict[str, str]) -> bool:
+    """Slide sơ đồ/thẻ: nhiều nhãn ngắn xếp lưới cùng nhiều ảnh/hình — tách ra gạch đầu dòng sẽ mất nghĩa."""
+    texts = [b for b in slide.blocks if b.kind == "text" and roles[b.id] in _CARD_ROLES]
+    short = [b for b in texts if len(block_text(b)) <= 40]
+    visuals = [b for b in slide.blocks if b.kind in ("picture", "group", "other")]
+    cols = _card_columns(slide, roles) or []
+    return len(short) >= 6 and len(short) >= 0.7 * len(texts) and (len(visuals) >= 2 or len(cols) >= 3)
+
+
+def _place_drawing(slide: SourceSlide, roles: dict[str, str], layout: LayoutInfo) -> SlidePlan:
+    base = _place(slide, roles, layout)
+    blocks = {b.id: b for b in slide.blocks}
+    keep = {bid for bid, b in blocks.items()
+            if b.kind in MEDIA or (b.kind == "text" and roles[bid] in _CARD_ROLES)}
+    placements = [Placement(block_id=p.block_id, placeholder_idx=DRAWING if p.block_id in keep else p.placeholder_idx)
+                  for p in base.placements]
+    return base.model_copy(update={"placements": placements})
+
+
+def _drawing_layout(layouts: list[LayoutInfo]) -> LayoutInfo | None:
+    """Layout chỉ có tiêu đề (nhiều chỗ nhất cho hình); không có thì layout tiêu đề + chữ."""
+    only_title = [l for l in layouts if _kinds(l) == ["title"]]
+    if only_title:
+        return only_title[0]
+    plain = [l for l in layouts if "title" in _kinds(l) and "body" in _kinds(l)
+             and not {"picture", "table", "chart"} & set(_kinds(l))]
+    return max(plain, key=lambda l: _area(_best_body(l)), default=None)
+
+
 # ---------- phương án do code dựng ----------
 
 Regen = Callable[[dict[str, str]], SlidePlan]
@@ -266,7 +300,12 @@ def _options(slide: SourceSlide, layouts: list[LayoutInfo],
              roles: dict[str, str]) -> list[tuple[SlidePlan, Regen]]:
     # thứ tự = thứ tự ưu tiên khi số slide bằng nhau: bố cục hợp ý nghĩa slide trước
     best = _choose_layout(slide, roles, layouts)
-    gens: list[Regen] = [lambda r, l=best: _place(slide, r, l),
+    gens: list[Regen] = []
+    if _is_diagram(slide, roles):
+        dl = _drawing_layout(layouts)
+        if dl is not None:
+            gens.append(lambda r, l=dl: _place_drawing(slide, r, l))
+    gens += [lambda r, l=best: _place(slide, r, l),
                          lambda r, l=best: _place_spread(slide, r, l)]
     if _card_columns(slide, roles):
         for l in _column_layouts(layouts)[:1]:

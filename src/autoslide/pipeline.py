@@ -143,6 +143,7 @@ def restyle(source: Path, template: Path, out_dir: Path, llm: LLM, options: Opti
     if options.target_lang:
         progress("Đang dịch…")
         citations = {r.block_id for p in plans for r in p.roles if r.role == "citation"}
+        citations |= {pl.block_id for p in plans for pl in p.placements if pl.placeholder_idx == -2}
         texts, notes_tr, tr_flags = translate_deck(llm, slides, options.target_lang, options.keep_terms,
                                                    workers=options.workers, keep_ids=citations)
         flagged += tr_flags

@@ -24,6 +24,7 @@ MEDIA_KINDS = ("picture", "table", "group", "chart", "other")
 TIGHT = 0.85  # hệ số chiều cao ô chữ khi chia lại slide bị tràn
 OVERFLOW_MSG = "Có đoạn quá dài, không chia nhỏ hơn được — cần xem lại"
 NO_MEDIA_MSG = "Chưa chép được hình/bảng sang slide mới"
+DRAWING_MSG = "Giữ nguyên bố cục sơ đồ/thẻ của slide gốc (chữ trong đó giữ kiểu cũ) — nên xem lại"
 HANDMADE_MSG = "Hình/biểu đồ vẽ tay được chép nguyên — nên xem lại"
 OBJECT_MSG = "Đối tượng SmartArt/OLE được chép nguyên — nên xem lại"
 
@@ -332,9 +333,13 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
         split_at = plan.split_after_block_id
         groups_after: dict[int, list[Paragraph]] = {}
         after = False
+        drawing: list[Block] = []
         for pl in plan.placements:
             b = blocks.get(pl.block_id)
             if b is None or roles.get(b.id) in ("footer",):
+                continue
+            if pl.placeholder_idx == -2:
+                drawing.append(b)
                 continue
             if roles.get(b.id) == "section_label" and section_layout is not None:
                 continue  # nhãn chương đã nằm trên slide chương
@@ -408,6 +413,15 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
                     result.flagged += [(src.no, OBJECT_MSG) for b, _ in media_targets if b.kind == "other"]
                 img = extra_images.get(src.no)
                 pic_ph = next((p for p in layout.placeholders if p.kind == "picture" and p.idx not in used), None)
+                if drawing:
+                    if media is None:
+                        result.flagged.append((src.no, NO_MEDIA_MSG))
+                    else:
+                        l, t, w, h = area
+                        if free_box is not None:
+                            h = max(free_box[1] - _GAP - t, h // 3)
+                        media.place_drawing(slide, drawing, (l, t, w, h))
+                        result.flagged.append((src.no, DRAWING_MSG))
                 if img is not None and pic_ph is not None:
                     _insert_extra_image(slide, pic_ph, img, prs.slide_height)
                     used.add(pic_ph.idx)

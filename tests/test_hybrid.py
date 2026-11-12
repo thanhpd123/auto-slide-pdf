@@ -243,3 +243,46 @@ def test_continuation_slide_uses_text_only_layout(template_path, tmp_path):
     later = Presentation(out).slides[1]
     assert not any(ph.placeholder_format.type == PP_PLACEHOLDER.PICTURE
                    for ph in later.slide_layout.placeholders)
+
+
+def _card_grid_deck(tmp_path):
+    import io
+    from fixtures_builder import png_bytes
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    _box(s, 0.5, 0.4, 10, 0.9, ["Grades of something"], size=32)
+    for k, x in enumerate((0.5, 3.6, 6.7, 9.8)):
+        s.shapes.add_picture(io.BytesIO(png_bytes(200, 200)), Inches(x + 0.5), Inches(1.8), Inches(2), Inches(2))
+        _box(s, x, 4.0, 3, 0.4, [f"G{k}"], size=20)
+        _box(s, x, 4.5, 3, 0.4, [f"Label {k}"], size=14)
+        _box(s, x, 5.0, 3, 0.6, [f"Short description {k}"], size=11)
+    _box(s, 0.5, 6.6, 12, 0.4, ["Smith J et al. J Test 2020;1:2-3"], size=9)
+    path = tmp_path / "grid.pptx"
+    prs.save(path)
+    return path
+
+
+def test_card_grid_kept_as_drawing(template_path, tmp_path):
+    from autoslide.build import build_deck
+    from autoslide.build_media import MediaPlacer
+    from autoslide.verify import verify_text
+    deck = _card_grid_deck(tmp_path)
+    slides = extract_deck(deck)
+    layouts = read_layouts(template_path)
+    plan = fallback_plan(slides[0], layouts)
+    where = {p.block_id: p.placeholder_idx for p in plan.placements}
+    texts = {b.id: b.paragraphs[0].text if b.paragraphs else "" for b in slides[0].blocks}
+    card = [i for i, t in texts.items() if t.startswith(("Label", "Short")) or len(t) == 2 or t == ""]
+    assert len(card) == 16 and all(where[i] == -2 for i in card)
+    out = tmp_path / "o.pptx"
+    res = build_deck(template_path, slides, [plan], out, media=MediaPlacer(Presentation(deck)))
+    assert len(res.slides) == 1
+    s = Presentation(out).slides[0]
+    groups = [sh for sh in s.shapes if sh.shape_type == 6]
+    assert len(groups) == 1
+    pics = [sh for sh in groups[0].shapes if sh.shape_type == 13]
+    assert len(pics) == 4
+    assert verify_text(deck, out, dropped=res.dropped_texts, allowed_suffixes=(),
+                       split_pieces=res.split_pieces).ok
+    assert any("giữ nguyên" in m.lower() for _, m in res.flagged)

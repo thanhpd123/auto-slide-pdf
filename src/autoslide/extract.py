@@ -132,7 +132,7 @@ def _block_from(shape) -> Block | None:
     if shape.has_text_frame:
         paras = _paragraphs(shape.text_frame)
         if paras:
-            return Block(id="", kind="text", paragraphs=paras,
+            return Block(id="", kind="text", paragraphs=paras, shape_xml=xml,
                          font_pt=_max_font(shape.text_frame), **geom)
     return None
 

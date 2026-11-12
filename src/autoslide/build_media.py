@@ -138,6 +138,29 @@ class MediaPlacer:
                 done[rid] = new_rid
                 node.set(attr, new_rid)
 
+    def place_drawing(self, slide, blocks, area) -> None:
+        """Chép nhiều khối thành MỘT nhóm hình, giữ vị trí tương đối như slide gốc, co giãn vừa `area`."""
+        blocks = sorted(blocks, key=lambda b: b.kind == "text")  # hình trước, chữ đè lên trên
+        l0 = min(b.left for b in blocks)
+        t0 = min(b.top for b in blocks)
+        w0 = max(b.left + b.width for b in blocks) - l0
+        h0 = max(b.top + b.height for b in blocks) - t0
+        l, t, w, h = fit_box(w0, h0, area)
+        grp = parse_xml(
+            '<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            '<p:nvGrpSpPr><p:cNvPr id="1" name="Bố cục gốc"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+            f'<p:grpSpPr><a:xfrm><a:off x="{l}" y="{t}"/><a:ext cx="{w}" cy="{h}"/>'
+            f'<a:chOff x="{l0}" y="{t0}"/><a:chExt cx="{w0}" cy="{h0}"/></a:xfrm></p:grpSpPr></p:grpSp>')
+        for b in blocks:
+            if not b.shape_xml:
+                continue
+            child = parse_xml(b.shape_xml)
+            self._remap_rels(slide, self._src_slide(b), child)
+            grp.append(child)
+        self._renumber_ids(slide, grp)
+        slide.shapes._spTree.insert_element_before(grp, "p:extLst")
+
     @staticmethod
     def _renumber_ids(slide, el) -> None:
         used = [int(e.get("id")) for e in slide.shapes._spTree.iter(qn("p:cNvPr")) if e.get("id", "").isdigit()]
