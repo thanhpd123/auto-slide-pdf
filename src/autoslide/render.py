@@ -47,6 +47,8 @@ def to_pdf(pptx: Path, out_dir: Path, timeout: int = 180) -> Path:
 
 def pdf_to_pngs(pdf: Path, out_dir: Path, width_px: int = 1280) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("slide-*.png"):  # xoá ảnh của lần chạy trước
+        old.unlink()
     doc = pypdfium2.PdfDocument(str(pdf))
     paths = []
     for i, page in enumerate(doc, start=1):

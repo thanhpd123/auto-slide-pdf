@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -217,6 +218,18 @@ def _insert_extra_image(slide, ph_info: PlaceholderInfo, img, slide_h: int) -> N
     write_paragraphs(tb.text_frame, [Paragraph(runs=[Run(img.credit_line)])], size_pt=8)
 
 
+_NUMBERED = re.compile(r"^\s*(\d{1,3})[.)]\s")
+
+
+def _number_order(blocks: list[list[Paragraph]]) -> list[list[Paragraph]]:
+    """Danh sách tài liệu tham khảo đánh số (1. 2. 3. …) được xếp lại theo số thứ tự,
+    vì bản gốc hay chia 2 cột mà thứ tự đọc theo hàng sẽ làm xen kẽ."""
+    nums = [_NUMBERED.match(b[0].text) if b else None for b in blocks]
+    if len(blocks) < 2 or not all(nums):
+        return blocks
+    return [b for _, b in sorted(zip((int(m.group(1)) for m in nums), blocks), key=lambda t: t[0])]
+
+
 def _continuation_layout(layout: LayoutInfo, layouts: list[LayoutInfo]) -> LayoutInfo:
     """Layout cho slide phần 2 trở đi: nếu layout gốc có khung ảnh/bảng/biểu đồ thì đổi sang layout
     chỉ có tiêu đề + chữ (ô chữ lớn nhất), để không hiện khung hình trống."""
@@ -304,7 +317,7 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
         # gom khối theo placeholder
         groups: dict[int, list[Paragraph]] = {}
         media_targets: list[tuple[Block, int]] = []
-        free_text: list[Paragraph] = []
+        free_blocks: list[list[Paragraph]] = []
         title_paras: list[Paragraph] = []
         split_at = plan.split_after_block_id
         groups_after: dict[int, list[Paragraph]] = {}
@@ -320,7 +333,7 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
                 continue
             if pl.placeholder_idx == -1 or pl.placeholder_idx not in phs:
                 if roles.get(b.id) in ("citation", "caption") or main is None:
-                    free_text += paras_of(b.id)
+                    free_blocks.append(paras_of(b.id))
                     continue
                 pl = pl.model_copy(update={"placeholder_idx": main.idx})
             if phs[pl.placeholder_idx].kind == "title":
@@ -330,6 +343,7 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
             if b.id == split_at:
                 after = True
 
+        free_text = [p for paras in _number_order(free_blocks) for p in paras]
         main_has_text = main is not None and (main.idx in groups or main.idx in groups_after)
         eff, region, free_box = _plan_geometry(media_targets if media is not None else [], phs, area,
                                                main, main_has_text, free_text, small_pt)

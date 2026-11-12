@@ -153,3 +153,41 @@ def test_unreadable_picture_format_is_copied_not_crash(template_path, old_deck_p
     s = next(s for s in Presentation(out).slides if s.shapes.title is not None and s.shapes.title.text == "Picture slide")
     blips = list(s._element.iter(A + "blip"))
     assert blips and s.part.related_part(blips[0].get(R + "embed")).blob[:4] == b"\x89PNG"
+
+
+def test_numbered_reference_list_kept_in_number_order(template_path, tmp_path):
+    from fixtures_builder import _box
+    from pptx.util import Inches
+    from autoslide.analyze import fallback_plan
+    from autoslide.template import read_layouts
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    _box(s, 0.5, 0.4, 10, 0.9, ["References"], size=32)
+    _box(s, 0.5, 1.6, 8, 0.6, ["Short body line"], size=18)
+    for i in range(4):  # hai cột: 1-4 bên trái, 5-8 bên phải, cùng hàng
+        _box(s, 0.5, 4.0 + i * 0.4, 6, 0.4, [f"{i + 1}. Author{i + 1} A et al. J Test 2020;{i + 1}:1-2"], size=9)
+        _box(s, 6.8, 4.0 + i * 0.4, 6, 0.4, [f"{i + 5}. Author{i + 5} B et al. J Test 2021;{i + 5}:3-4"], size=9)
+    deck = tmp_path / "refs.pptx"
+    prs.save(deck)
+    slides = extract_deck(deck)
+    out = tmp_path / "o.pptx"
+    build_deck(template_path, slides, [fallback_plan(slides[0], read_layouts(template_path))], out)
+    texts = [p.text for sl in Presentation(out).slides for sh in sl.shapes if sh.has_text_frame
+             for p in sh.text_frame.paragraphs if p.text[:2].rstrip(".").isdigit()]
+    nums = [int(t.split(".")[0]) for t in texts]
+    assert nums == sorted(nums) and len(nums) == 8
+
+
+def test_previews_replace_old_images(tmp_path):
+    import pypdfium2
+    from autoslide.render import pdf_to_pngs
+    out = tmp_path / "png"
+    out.mkdir()
+    (out / "slide-99.png").write_bytes(b"old")
+    pdf = pypdfium2.PdfDocument.new()
+    pdf.new_page(400, 300)
+    path = tmp_path / "t.pdf"
+    pdf.save(str(path))
+    pdf_to_pngs(path, out, width_px=100)
+    assert sorted(p.name for p in out.iterdir()) == ["slide-01.png"]
