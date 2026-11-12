@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import traceback
 from pathlib import Path
 
 from .ai.base import LLMError
@@ -45,6 +46,16 @@ def main(argv: list[str] | None = None) -> int:
                       progress=lambda m: print(m, flush=True))
     except (InputError, LLMError) as e:
         print(f"Lỗi: {e}", file=sys.stderr)
+        return 1
+    except Exception:
+        log = args.out / "loi.log"
+        try:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text(traceback.format_exc(), encoding="utf-8")
+            where = f" Chi tiết đã ghi vào {log}."
+        except OSError:
+            where = ""
+        print(f"Lỗi không mong đợi — phần mềm chưa xử lý được trường hợp này.{where}", file=sys.stderr)
         return 1
     print()
     print(res.report.to_vietnamese())

@@ -19,8 +19,12 @@ def strict_schema(model: type[BaseModel]) -> dict:
             if node.get("type") == "object" and "properties" in node:
                 node["additionalProperties"] = False
                 node["required"] = list(node["properties"])
-            for v in node.values():
-                fix(v)
+            for k, v in node.items():
+                if k in ("properties", "$defs") and isinstance(v, dict):
+                    for sub in v.values():  # khoá ở đây là TÊN trường, không phải từ khoá schema
+                        fix(sub)
+                else:
+                    fix(v)
         elif isinstance(node, list):
             for v in node:
                 fix(v)

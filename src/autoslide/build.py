@@ -257,7 +257,7 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
         # slide section khi đổi chương
         labels = [bid for bid, r in roles.items() if r == "section_label" and bid in blocks]
         label_paras = [p for bid in labels for p in paras_of(bid)]
-        label = " ".join(p.text for p in label_paras) or None
+        label = " ".join(p.text for bid in labels for p in blocks[bid].paragraphs) or None  # so theo chữ gốc
         placed_ids = {pl.block_id for pl in plan.placements}
         unplaced_labels: list[Paragraph] = []
         if label:
@@ -289,6 +289,8 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
             b = blocks.get(pl.block_id)
             if b is None or roles.get(b.id) in ("footer",):
                 continue
+            if roles.get(b.id) == "section_label" and section_layout is not None:
+                continue  # nhãn chương đã nằm trên slide chương
             if b.kind in MEDIA_KINDS:
                 media_targets.append((b, pl.placeholder_idx))
                 continue

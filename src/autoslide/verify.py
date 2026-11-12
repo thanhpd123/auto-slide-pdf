@@ -66,7 +66,7 @@ def verify_text(source: Path, output: Path, *, dropped: set[str],
     out = deck_paragraphs(output)
     for suf in allowed_suffixes:
         s = normalize(suf)
-        out = {t[: -len(s)].rstrip() if s and t.endswith(s) else t for t in out}
+        out = {t[: -len(s)].rstrip() if s and t.endswith(s) and t not in src else t for t in out}
     dropped_n = {normalize(d) for d in dropped}
     pieces_used: set[str] = set()
     missing = []

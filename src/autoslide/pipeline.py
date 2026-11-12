@@ -18,7 +18,7 @@ from .extract import block_text, extract_deck
 from .images import choose_images, write_credits
 from .model import SourceSlide
 from .render import RenderError, find_soffice, pdf_to_pngs, to_pdf
-from .template import TemplateError, read_layouts
+from .template import TemplateError, open_presentation, read_layouts
 from .translate import translate_deck, write_bilingual
 from .verify import TextCheck, expected_paragraphs, verify_text
 
@@ -89,7 +89,7 @@ def check_inputs(source: Path, template: Path):
         if not Path(path).exists():
             raise InputError(f"Không tìm thấy file {label} '{Path(path).name}'.")
         try:
-            Presentation(str(path))
+            open_presentation(path)
         except Exception as e:  # zip hỏng, .ppt đổi đuôi, ...
             raise InputError(f"Không đọc được file '{Path(path).name}'. "
                              "Hãy lưu lại dưới dạng .pptx rồi thử lại.") from e
@@ -141,8 +141,9 @@ def restyle(source: Path, template: Path, out_dir: Path, llm: LLM, options: Opti
     bilingual = None
     if options.target_lang:
         progress("Đang dịch…")
+        citations = {r.block_id for p in plans for r in p.roles if r.role == "citation"}
         texts, notes_tr, tr_flags = translate_deck(llm, slides, options.target_lang, options.keep_terms,
-                                                   workers=options.workers)
+                                                   workers=options.workers, keep_ids=citations)
         flagged += tr_flags
         bilingual = write_bilingual(out_dir / "doi-chieu-ban-dich.html", slides, texts, notes_tr)
         lang = "vi" if options.target_lang.lower().startswith("vi") else "other"

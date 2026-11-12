@@ -70,8 +70,13 @@ class MediaPlacer:
 
     # --- ảnh ---
     def _picture(self, slide, block, target) -> None:
-        with Image.open(io.BytesIO(block.image_blob)) as im:
-            iw, ih = im.size
+        try:
+            with Image.open(io.BytesIO(block.image_blob)) as im:
+                iw, ih = im.size
+        except Exception:  # EMF/WMF/...: không đọc được kích thước → chép nguyên khối ảnh gốc
+            area = target if isinstance(target, tuple) else (target.left, target.top, target.width, target.height)
+            self._copy_xml(slide, block, area)
+            return
         if not isinstance(target, tuple) and target.kind == "picture":
             ph = next(p for p in slide.placeholders if p.placeholder_format.idx == target.idx)
             pic = ph.insert_picture(io.BytesIO(block.image_blob))

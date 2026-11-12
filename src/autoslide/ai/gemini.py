@@ -17,6 +17,14 @@ DEFAULT_MODEL = "gemma-4-31b-it"
 _BACKOFF = (5, 15, 45)
 
 
+def _retry_after(e) -> float | None:
+    resp = getattr(e, "response", None)
+    try:
+        return float(resp.headers.get("retry-after")) if resp is not None else None
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
 class GeminiLLM:
     name = "gemini"
 
@@ -49,7 +57,7 @@ class GeminiLLM:
                 return parse_json_text(resp.text, schema)
             except errors.APIError as e:
                 if e.code == 429 and attempt < len(_BACKOFF):
-                    time.sleep(_BACKOFF[attempt])
+                    time.sleep(_retry_after(e) or _BACKOFF[attempt])
                     continue
                 if e.code in (401, 403):
                     raise LLMError("Key Gemini không hợp lệ — kiểm tra lại key") from e

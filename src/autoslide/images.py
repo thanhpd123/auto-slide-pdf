@@ -1,11 +1,13 @@
 """Tìm ảnh minh hoạ có giấy phép tự do trên Wikimedia Commons."""
 from __future__ import annotations
 
+import io
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
+from PIL import Image
 from pydantic import BaseModel
 
 from .ai.base import LLM, LLMError
@@ -121,13 +123,10 @@ def choose_images(slides: list[SourceSlide], plans: list[SlidePlan], layouts: li
         except (httpx.HTTPError, ValueError):
             cands = []
         for c in cands:
-            try:
-                r = http.get(c.file_url, headers=UA)
-            except httpx.HTTPError:
+            blob = _download(http, c.file_url)
+            if blob is None:
                 continue
-            if r.status_code != 200 or len(r.content) > MAX_BYTES:
-                continue
-            if not check_image(llm, r.content, title, plan.image_query):
+            if not check_image(llm, blob, title, plan.image_query):
                 continue
             if not llm.supports_images:
                 flagged.append((s.no, NO_VISION_MSG))
@@ -135,9 +134,9 @@ def choose_images(slides: list[SourceSlide], plans: list[SlidePlan], layouts: li
             img_dir = out_dir / "images"
             img_dir.mkdir(parents=True, exist_ok=True)
             path = img_dir / f"slide{s.no:02d}_{_slug(plan.image_query)}.{ext}"
-            path.write_bytes(r.content)
+            path.write_bytes(blob)
             label = "Ảnh" if lang == "vi" else "Image"
-            chosen[s.no] = ChosenImage(blob=r.content, path=path,
+            chosen[s.no] = ChosenImage(blob=blob, path=path,
                                        credit_line=f"{label}: {c.author}, {c.license}, Wikimedia Commons")
             credits.append({"file": path.name, "used_on": f"Slide {s.no} - {title}", "title": c.title,
                             "source": c.page_url, "file_url": c.file_url, "author": c.author,
@@ -146,6 +145,32 @@ def choose_images(slides: list[SourceSlide], plans: list[SlidePlan], layouts: li
         else:
             flagged.append((s.no, NOT_FOUND_MSG))
     return chosen, credits, flagged
+
+
+_OK_FORMATS = {"PNG", "JPEG", "GIF", "BMP", "TIFF"}
+
+
+def _download(http: httpx.Client, url: str) -> bytes | None:
+    """Tải ảnh tối đa MAX_BYTES; trả None nếu lỗi, quá lớn, hoặc không phải ảnh dùng được trong slide."""
+    try:
+        with http.stream("GET", url, headers=UA) as r:
+            if r.status_code != 200:
+                return None
+            buf = bytearray()
+            for chunk in r.iter_bytes():
+                buf += chunk
+                if len(buf) > MAX_BYTES:
+                    return None
+    except httpx.HTTPError:
+        return None
+    try:
+        with Image.open(io.BytesIO(bytes(buf))) as im:
+            if im.format not in _OK_FORMATS:
+                return None
+            im.verify()
+    except Exception:
+        return None
+    return bytes(buf)
 
 
 def write_credits(path: Path, credits: list[dict]) -> Path:

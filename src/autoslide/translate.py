@@ -51,12 +51,13 @@ def _problems(orig: list[Paragraph], got: TranslatedBlock | None, keep_terms: li
     return errs
 
 
-def _translate_slide(llm: LLM, s: SourceSlide, target_lang: str, keep_terms: list[str]):
+def _translate_slide(llm: LLM, s: SourceSlide, target_lang: str, keep_terms: list[str],
+                     keep_ids: frozenset[str] | set[str] = frozenset()):
     texts: dict[str, list[Paragraph]] = {}
     notes_tr: list[Paragraph] | None = None
     flagged: list[tuple[int, str]] = []
     units: dict[str, list[Paragraph]] = {b.id: b.paragraphs for b in s.blocks
-                                         if b.kind == "text" and b.paragraphs}
+                                         if b.kind == "text" and b.paragraphs and b.id not in keep_ids}
     if s.notes:
         units[f"s{s.no}notes"] = s.notes
     if any(b.kind != "text" and b.paragraphs for b in s.blocks):
@@ -93,13 +94,13 @@ def _translate_slide(llm: LLM, s: SourceSlide, target_lang: str, keep_terms: lis
 
 
 def translate_deck(llm: LLM, slides: list[SourceSlide], target_lang: str, keep_terms: list[str],
-                   workers: int = 1
+                   workers: int = 1, keep_ids: frozenset[str] | set[str] = frozenset()
                    ) -> tuple[dict[str, list[Paragraph]], dict[int, list[Paragraph]], list[tuple[int, str]]]:
     texts: dict[str, list[Paragraph]] = {}
     notes_tr: dict[int, list[Paragraph]] = {}
     flagged: list[tuple[int, str]] = []
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
-        results = list(ex.map(lambda s: _translate_slide(llm, s, target_lang, keep_terms), slides))
+        results = list(ex.map(lambda s: _translate_slide(llm, s, target_lang, keep_terms, keep_ids), slides))
     for s, (t, n, f) in zip(slides, results):
         texts.update(t)
         if n is not None:

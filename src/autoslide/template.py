@@ -1,6 +1,8 @@
 """Đọc layout của template và tạo bản trắng từ template."""
 from __future__ import annotations
 
+import io
+import zipfile
 from pathlib import Path
 
 from pptx import Presentation
@@ -55,8 +57,30 @@ def _font_pt(ph, master, kind: str) -> float:
     return size or _DEFAULT_PT.get(kind, 18.0)
 
 
+_TEMPLATE_CT = b"presentationml.template.main+xml"
+_PRESENTATION_CT = b"presentationml.presentation.main+xml"
+
+
+def open_presentation(path: Path):
+    """Mở .pptx hoặc .potx (template được đổi kiểu nội dung thành bài trình chiếu khi mở)."""
+    data = Path(path).read_bytes()
+    with zipfile.ZipFile(io.BytesIO(data)) as zin:
+        ct = zin.read("[Content_Types].xml")
+        if _TEMPLATE_CT not in ct:
+            return Presentation(io.BytesIO(data))
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                blob = zin.read(item.filename)
+                if item.filename == "[Content_Types].xml":
+                    blob = blob.replace(_TEMPLATE_CT, _PRESENTATION_CT)
+                zout.writestr(item, blob)
+    buf.seek(0)
+    return Presentation(buf)
+
+
 def read_layouts(path: Path) -> list[LayoutInfo]:
-    prs = Presentation(str(path))
+    prs = open_presentation(path)
     master = prs.slide_master
     layouts = []
     for i, layout in enumerate(prs.slide_layouts):
@@ -81,7 +105,7 @@ def read_layouts(path: Path) -> list[LayoutInfo]:
 
 
 def blank_from_template(path: Path):
-    prs = Presentation(str(path))
+    prs = open_presentation(path)
     sld_ids = prs.slides._sldIdLst
     for sld_id in list(sld_ids):
         prs.part.drop_rel(sld_id.rId)
