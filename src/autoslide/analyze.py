@@ -109,7 +109,14 @@ def _guess_roles(slide: SourceSlide) -> dict[str, str]:
             roles[b.id] = "section_label"
         else:
             roles[b.id] = "body"
-    cands = [b for b in slide.blocks if b.kind == "text" and roles[b.id] == "body"
+    # nhãn chương: phải nằm sát mép trên, chữ không to hơn các khối khác, và chỉ có một
+    labels = [b for b in slide.blocks if roles[b.id] == "section_label"]
+    biggest = max((b.font_pt or 0 for b in slide.blocks if b.kind == "text"), default=0)
+    ok = [b for b in labels if b.top <= 0.15 * slide.height and (b.font_pt or 0) < biggest]
+    for b in labels:
+        if len(ok) != 1 or b is not ok[0]:
+            roles[b.id] = "body"
+    cands =[b for b in slide.blocks if b.kind == "text" and roles[b.id] == "body"
              and b.top < slide.height / 2]
     if cands:
         title = max(cands, key=lambda b: (b.font_pt or 0, -b.top))

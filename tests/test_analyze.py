@@ -112,7 +112,29 @@ def test_big_number_is_stat_not_section_label():
     roles = _guess_roles(SourceSlide(no=4, blocks=blocks, notes=[], width=12192000, height=6858000))
     assert roles["s4b1"] == "section_label"
     assert roles["s4b3"] == "stat"
-    assert roles["s4b4"] == "section_label"
+    assert roles["s4b4"] == "body"  # giữa slide → không phải nhãn chương
+
+
+def test_numbered_items_are_not_section_labels():
+    from autoslide.analyze import _guess_roles
+    from autoslide.model import SourceSlide
+    blocks = [_text_block("s5b1", "Treatment steps", 300000, 32),
+              _text_block("s5b2", "1. Diagnosis", 1500000, 18),
+              _text_block("s5b3", "2. Treatment", 2500000, 18),
+              _text_block("s5b4", "3. Follow up", 3500000, 18)]
+    roles = _guess_roles(SourceSlide(no=5, blocks=blocks, notes=[], width=12192000, height=6858000))
+    assert [roles[b] for b in ("s5b2", "s5b3", "s5b4")] == ["body", "body", "body"]
+    assert roles["s5b1"] == "title"
+
+
+def test_two_top_labels_are_not_section_labels():
+    from autoslide.analyze import _guess_roles
+    from autoslide.model import SourceSlide
+    blocks = [_text_block("s6b1", "01 · ONE", 100000, 12, left=0),
+              _text_block("s6b2", "02 · TWO", 100000, 12, left=5000000),
+              _text_block("s6b3", "Heading", 700000, 32)]
+    roles = _guess_roles(SourceSlide(no=6, blocks=blocks, notes=[], width=12192000, height=6858000))
+    assert roles["s6b1"] == roles["s6b2"] == "body"
 
 
 def test_numbered_reference_is_citation_not_section_label():
