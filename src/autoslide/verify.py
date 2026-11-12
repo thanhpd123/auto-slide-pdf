@@ -56,7 +56,8 @@ class TextCheck:
 
 def verify_text(source: Path, output: Path, *, dropped: set[str],
                 allowed_suffixes: tuple[str, ...],
-                split_pieces: dict[str, list[str]] | None = None) -> TextCheck:
+                split_pieces: dict[str, list[str]] | None = None,
+                allowed_extra: set[str] | None = None) -> TextCheck:
     src = deck_paragraphs(source)
     out = deck_paragraphs(output)
     for suf in allowed_suffixes:
@@ -72,7 +73,7 @@ def verify_text(source: Path, output: Path, *, dropped: set[str],
             pieces_used |= set(pieces)
             continue
         missing.append(t)
-    extra = sorted(out - src - pieces_used)
+    extra = sorted(out - src - pieces_used - {normalize(x) for x in (allowed_extra or set())})
     return TextCheck(missing=missing, extra=extra)
 
 

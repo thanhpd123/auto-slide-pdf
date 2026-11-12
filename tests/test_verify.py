@@ -80,3 +80,14 @@ def test_check_translation_numbers():
     assert len(check_translation("12.5% of 1,234", "trong 1.234", [])) == 1
     assert check_translation("Use XYZ now", "Dùng ngay", ["XYZ"])
     assert check_translation("Hello", "", [])
+
+
+def test_verify_allowed_extra(old_deck_path, tmp_path):
+    out = tmp_path / "out.pptx"
+    shutil.copy(old_deck_path, out)
+    prs = Presentation(out)
+    prs.slides[0].shapes.add_textbox(0, 0, 100, 100).text_frame.text = "Ảnh: A, CC0, Wikimedia Commons"
+    prs.save(out)
+    assert not verify_text(old_deck_path, out, dropped=set(), allowed_suffixes=()).ok
+    assert verify_text(old_deck_path, out, dropped=set(), allowed_suffixes=(),
+                       allowed_extra={"Ảnh: A, CC0, Wikimedia Commons"}).ok
