@@ -89,12 +89,26 @@ def _block_from(shape) -> Block | None:
     return None
 
 
+ROW_TOLERANCE = 137160  # 0.15 inch: các ô lệch nhau ít hơn mức này coi là cùng hàng
+
+
+def reading_order(blocks: list[Block]) -> list[Block]:
+    """Sắp theo hàng (top gần nhau thì cùng hàng), trong hàng sắp trái → phải."""
+    rows: list[list[Block]] = []
+    for b in sorted(blocks, key=lambda b: b.top):
+        if rows and b.top - rows[-1][0].top <= ROW_TOLERANCE:
+            rows[-1].append(b)
+        else:
+            rows.append([b])
+    return [b for row in rows for b in sorted(row, key=lambda b: b.left)]
+
+
 def extract_deck(path: Path) -> list[SourceSlide]:
     prs = Presentation(str(path))
     slides = []
     for no, slide in enumerate(prs.slides, start=1):
         blocks = [b for b in (_block_from(sh) for sh in slide.shapes) if b is not None]
-        blocks.sort(key=lambda b: (b.top, b.left))
+        blocks = reading_order(blocks)
         for n, b in enumerate(blocks, start=1):
             b.id = f"s{no}b{n}"
         notes = []

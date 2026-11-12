@@ -99,3 +99,65 @@ def test_copied_shape_ids_unique(template_path, old_deck_path, tmp_path):
     for s in Presentation(out).slides:
         ids = [el.get("id") for el in s._element.iter(P + "cNvPr")]
         assert len(ids) == len(set(ids))
+
+
+def _overlap(a, b):
+    return not (a.left + a.width <= b.left or b.left + b.width <= a.left or
+                a.top + a.height <= b.top or b.top + b.height <= a.top)
+
+
+def _multi_media_deck(tmp_path, n_pics=3, with_group=False):
+    from fixtures_builder import _box
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    _box(s, 0.5, 0.7, 8, 0.9, ["Many pictures"], size=32)
+    _box(s, 0.5, 1.8, 4, 2, ["Bullet A", "Bullet B"])
+    for i in range(n_pics):
+        s.shapes.add_picture(io.BytesIO(png_bytes(400, 300)), Inches(5 + i), Inches(2), Inches(2), Inches(1.5))
+    if with_group:
+        from pptx.enum.shapes import MSO_SHAPE
+        g = s.shapes.add_group_shape()
+        g.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(6), Inches(5), Inches(2), Inches(1))
+    path = tmp_path / "multi.pptx"
+    prs.save(path)
+    return path
+
+
+def _media_shapes(slide):
+    return [sh for sh in slide.shapes
+            if sh._element.find(".//" + A + "blip") is not None or sh._element.tag == P + "grpSp"]
+
+
+def test_several_pictures_with_one_picture_placeholder(template_path, tmp_path):
+    from autoslide.analyze import fallback_plan
+    deck = _multi_media_deck(tmp_path, n_pics=3)
+    slides = extract_deck(deck)
+    plan = fallback_plan(slides[0], read_layouts(template_path))
+    out, res = _build(template_path, deck, tmp_path, plans=[plan], slides=slides)
+    s = Presentation(out).slides[0]
+    media = _media_shapes(s)
+    assert len(media) == 3
+    for i, a in enumerate(media):
+        for b in media[i + 1:]:
+            assert not _overlap(a, b)
+    texts = [sh for sh in s.shapes if sh.has_text_frame and "Bullet A" in sh.text_frame.text]
+    assert texts and not any(_overlap(texts[0], m) for m in media)
+
+
+def test_media_next_to_text_without_media_placeholder(template_path, tmp_path):
+    from autoslide.model import BlockRole, Placement, SlidePlan
+    deck = _multi_media_deck(tmp_path, n_pics=1, with_group=True)
+    slides = extract_deck(deck)
+    ids = [b.id for b in slides[0].blocks]
+    kinds = {b.id: b.kind for b in slides[0].blocks}
+    plan = SlidePlan(layout_index=1,
+                     roles=[BlockRole(block_id=i, role="title" if i == ids[0] else ("body" if kinds[i] == "text" else "other")) for i in ids],
+                     placements=[Placement(block_id=i, placeholder_idx=0 if i == ids[0] else (1 if kinds[i] == "text" else -1)) for i in ids])
+    out, _ = _build(template_path, deck, tmp_path, plans=[plan], slides=slides)
+    s = Presentation(out).slides[0]
+    media = _media_shapes(s)
+    assert len(media) == 2
+    body = next(sh for sh in s.shapes if sh.has_text_frame and "Bullet A" in sh.text_frame.text)
+    assert not any(_overlap(body, m) for m in media)
+    assert not _overlap(media[0], media[1])

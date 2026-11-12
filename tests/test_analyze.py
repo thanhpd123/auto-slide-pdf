@@ -94,3 +94,31 @@ def test_payload_truncates_text(old_deck_path):
     payload = slide_payload(s3)
     assert all(len(b["text"]) <= 200 for b in payload["blocks"])
     assert {b["id"] for b in payload["blocks"]} == {b.id for b in s3.blocks}
+
+
+def _text_block(bid, text, top, font=18, left=0):
+    from autoslide.model import Block, Paragraph, Run
+    return Block(id=bid, kind="text", paragraphs=[Paragraph([Run(text)])], left=left, top=top,
+                 width=2000000, height=400000, font_pt=font)
+
+
+def test_big_number_is_stat_not_section_label():
+    from autoslide.analyze import _guess_roles
+    from autoslide.model import SourceSlide
+    blocks = [_text_block("s4b1", "03 · RESULTS", 100000, 12),
+              _text_block("s4b2", "Main finding", 600000, 32),
+              _text_block("s4b3", "45.6%", 2000000, 44),
+              _text_block("s4b4", "3. Methods overview", 3000000, 12)]
+    roles = _guess_roles(SourceSlide(no=4, blocks=blocks, notes=[], width=12192000, height=6858000))
+    assert roles["s4b1"] == "section_label"
+    assert roles["s4b3"] == "stat"
+    assert roles["s4b4"] == "section_label"
+
+
+def test_numbered_reference_is_citation_not_section_label():
+    from autoslide.analyze import _guess_roles
+    from autoslide.model import SourceSlide
+    blocks = [_text_block("s9b1", "Key references", 600000, 32),
+              _text_block("s9b2", "1. Smith J, Doe A et al. J Test 2020;12:34-56", 2000000, 12)]
+    roles = _guess_roles(SourceSlide(no=9, blocks=blocks, notes=[], width=12192000, height=6858000))
+    assert roles["s9b2"] == "citation"

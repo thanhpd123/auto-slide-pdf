@@ -32,3 +32,16 @@ def test_extract_kinds(old_deck_path):
 
 def test_extract_notes(old_deck_path):
     assert extract_deck(old_deck_path)[0].notes[0].text == "Notes 1"
+
+
+def test_reading_order_groups_rows(tmp_path):
+    from pptx import Presentation
+    from pptx.util import Inches
+    prs = Presentation()
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    for left, top, text in [(5, 2.00, "second"), (1, 2.04, "first"), (9, 1.98, "third"), (1, 4, "next row")]:
+        s.shapes.add_textbox(Inches(left), Inches(top), Inches(2), Inches(1)).text_frame.text = text
+    path = tmp_path / "rows.pptx"
+    prs.save(path)
+    order = [block_text(b) for b in extract_deck(path)[0].blocks]
+    assert order == ["first", "second", "third", "next row"]

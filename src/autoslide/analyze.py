@@ -11,7 +11,8 @@ from .model import Block, BlockRole, LayoutInfo, Placement, PlaceholderInfo, Sli
 from .prompts import PLAN_SYSTEM, plan_user
 
 MEDIA = ("picture", "table", "group", "chart", "other")
-_LABEL = re.compile(r"^\d{1,2}\s*[·.\-–]\s*\S")
+_LABEL = re.compile(r"^\d{1,2}\s*(?:[·\-–]|\.(?=\s))\s*[^\d\s]")
+_STAT = re.compile(r"^[<>≈~]?\s*\d[\d.,]*\s*(%|x|×)?$")
 _CITATION_YEAR = re.compile(r"(19|20)\d\d")
 _CITATION_MARK = re.compile(r";|:|et al", re.I)
 
@@ -98,12 +99,14 @@ def _guess_roles(slide: SourceSlide) -> dict[str, str]:
         t = block_text(b)
         if b.kind in MEDIA:
             roles[b.id] = "other"
-        elif _LABEL.match(t) and len(t) <= 60 and "\n" not in t:
-            roles[b.id] = "section_label"
+        elif len(t) <= 12 and _STAT.match(t.strip()):
+            roles[b.id] = "stat"
         elif is_footer_candidate(b, slide):
             roles[b.id] = "footer"
         elif _CITATION_YEAR.search(t) and _CITATION_MARK.search(t) and len(t) <= 300:
             roles[b.id] = "citation"
+        elif _LABEL.match(t) and len(t) <= 60 and "\n" not in t:
+            roles[b.id] = "section_label"
         else:
             roles[b.id] = "body"
     cands = [b for b in slide.blocks if b.kind == "text" and roles[b.id] == "body"

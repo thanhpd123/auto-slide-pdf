@@ -1,6 +1,7 @@
 """Dựng slide mới từ template theo kế hoạch: chữ, notes, chia slide, slide section."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -135,6 +136,45 @@ def _add_free_text(slide, paras: list[Paragraph], area, y_from_bottom: int, size
     return height
 
 
+_MEDIA_PH = {"picture": "picture", "table": "table", "chart": "chart"}
+_GAP = 91440  # 0.1 inch
+
+
+def _media_region(slide, phs: dict[int, PlaceholderInfo], area, used: set[int]):
+    """Vùng đặt hình: khung ảnh/bảng/biểu đồ của layout; nếu không có mà slide có chữ thân bài
+    thì thu hẹp ô chữ sang trái và dành phần phải cho hình; còn lại là cả vùng nội dung."""
+    box = next((p for p in phs.values() if p.kind in ("picture", "table", "chart")), None)
+    if box is not None:
+        return box.left, box.top, box.width, box.height
+    bodies = [phs[i] for i in used if phs[i].kind == "body"]
+    if not bodies:
+        return area
+    main = max(bodies, key=lambda p: p.width * p.height)
+    shape = _ph_shape(slide, main.idx)
+    text_w = int(main.width * 0.55)
+    shape.left, shape.top, shape.width, shape.height = main.left, main.top, text_w, main.height
+    return main.left + text_w + _GAP, main.top, main.width - text_w - _GAP, main.height
+
+
+def _place_media(slide, targets, phs: dict[int, PlaceholderInfo], area, used: set[int], media) -> None:
+    if len(targets) == 1:
+        b, idx = targets[0]
+        ph = phs.get(idx)
+        if ph is not None and _MEDIA_PH.get(b.kind) == ph.kind:
+            media.place(slide, b, ph)
+            used.add(idx)
+            return
+    l, t, w, h = _media_region(slide, phs, area, used)
+    n = len(targets)
+    cols = math.ceil(math.sqrt(n * (w / h if h else 1) / (4 / 3)))
+    cols = max(1, min(n, cols))
+    rows = math.ceil(n / cols)
+    cw, ch = (w - _GAP * (cols - 1)) // cols, (h - _GAP * (rows - 1)) // rows
+    for i, (b, _) in enumerate(targets):
+        r, c = divmod(i, cols)
+        media.place(slide, b, (l + c * (cw + _GAP), t + r * (ch + _GAP), cw, ch))
+
+
 def _insert_extra_image(slide, ph_info: PlaceholderInfo, img, slide_h: int) -> None:
     import io
     from PIL import Image
@@ -255,18 +295,12 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
                 write_paragraphs(shape.text_frame, paras)
                 used.add(idx)
             if k == 0:
-                for b, idx in media_targets:
-                    if media is None:
-                        result.flagged.append((src.no, NO_MEDIA_MSG))
-                        continue
-                    target = phs.get(idx) if idx != -1 else None
-                    if target is not None and target.kind in ("picture", "table", "chart"):
-                        media.place(slide, b, target)
-                        used.add(idx)
-                    else:
-                        media.place(slide, b, area)
-                    if b.kind in ("group", "chart"):
-                        result.flagged.append((src.no, HANDMADE_MSG))
+                if media_targets and media is None:
+                    result.flagged += [(src.no, NO_MEDIA_MSG)] * len(media_targets)
+                elif media_targets:
+                    _place_media(slide, media_targets, phs, area, used, media)
+                    result.flagged += [(src.no, HANDMADE_MSG) for b, _ in media_targets
+                                       if b.kind in ("group", "chart")]
                 img = extra_images.get(src.no)
                 pic_ph = next((p for p in layout.placeholders if p.kind == "picture" and p.idx not in used), None)
                 if img is not None and pic_ph is not None:
