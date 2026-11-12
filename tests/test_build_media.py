@@ -240,3 +240,74 @@ def test_table_into_table_placeholder_leaves_no_empty_placeholder(tmp_path, old_
     assert len(tables) == 1
     assert not [ph for ph in s.placeholders if ph.placeholder_format.type is not None
                 and "TABLE" in str(ph.placeholder_format.type)]
+
+
+def _custom_slide_deck(tmp_path, bullets, citation=None, with_pic=True):
+    from fixtures_builder import _box
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
+    s = prs.slides.add_slide(prs.slide_layouts[6])
+    _box(s, 0.5, 0.5, 8, 0.9, ["Title here"], size=32)
+    _box(s, 0.5, 1.8, 6, 3, bullets)
+    if with_pic:
+        s.shapes.add_picture(io.BytesIO(png_bytes(400, 300)), Inches(7), Inches(2), Inches(4), Inches(3))
+    if citation:
+        _box(s, 0.5, 6.6, 10, 0.5, [citation], size=10)
+    path = tmp_path / "c.pptx"
+    prs.save(path)
+    return path
+
+
+def _plan_for(slides, mapping, layout=1):
+    from autoslide.model import BlockRole, Placement, SlidePlan
+    s = slides[0]
+    return SlidePlan(layout_index=layout,
+                     roles=[BlockRole(block_id=b.id, role=mapping[i][0]) for i, b in enumerate(s.blocks)],
+                     placements=[Placement(block_id=b.id, placeholder_idx=mapping[i][1])
+                                 for i, b in enumerate(s.blocks)])
+
+
+def _body_fits(out, template_path, layout_index=1):
+    from autoslide.fit import INSET, measure_height
+    from autoslide.model import Paragraph as Pa, Run as Ru
+    font = next(p.font_pt for p in read_layouts(template_path)[layout_index].placeholders if p.kind == "body")
+    for s in Presentation(out).slides:
+        for ph in s.placeholders:
+            if ph.placeholder_format.idx == 1 and ph.has_text_frame:
+                paras = [Pa([Ru(p.text)], p.level) for p in ph.text_frame.paragraphs]
+                assert measure_height(paras, ph.width - INSET, font) <= ph.height, s.shapes.title.text
+
+
+def test_narrowed_body_is_measured_before_split(template_path, tmp_path):
+    bullets = [f"Bullet number {i} has about fifty five characters in it" for i in range(3)]
+    deck = _custom_slide_deck(tmp_path, bullets)
+    slides = extract_deck(deck)
+    plan = _plan_for(slides, [("title", 0), ("body", 1), ("other", -1)])
+    out, res = _build(template_path, deck, tmp_path, plans=[plan], slides=slides)
+    _body_fits(out, template_path)
+
+
+def test_citation_box_sized_and_not_overlapping(template_path, tmp_path):
+    cite = "Smith J, Doe A, Roe B, Poe C, Moe D et al. A very long synthetic reference title for testing. J Test Med 2021;12(3):345-367. doi:10.0000/test.2021.0001"
+    deck = _custom_slide_deck(tmp_path, ["One", "Two"], citation=cite, with_pic=False)
+    slides = extract_deck(deck)
+    plan = _plan_for(slides, [("title", 0), ("body", 1), ("citation", -1)])
+    out, _ = _build(template_path, deck, tmp_path, plans=[plan], slides=slides)
+    s = Presentation(out).slides[0]
+    body = next(sh for sh in s.placeholders if sh.placeholder_format.idx == 1)
+    box = next(sh for sh in s.shapes if sh.has_text_frame and "Smith J" in sh.text_frame.text)
+    assert not _overlap(body, box)
+    from autoslide.fit import INSET, measure_height
+    from autoslide.model import Paragraph as Pa, Run as Ru
+    size = box.text_frame.paragraphs[0].runs[0].font.size.pt
+    assert measure_height([Pa([Ru(cite)])], box.width - INSET, size) <= box.height
+
+
+def test_body_text_at_free_area_keeps_body_size(template_path, tmp_path):
+    deck = _custom_slide_deck(tmp_path, ["Body text the AI put in the free area"], with_pic=False)
+    slides = extract_deck(deck)
+    plan = _plan_for(slides, [("title", 0), ("body", -1)])
+    out, _ = _build(template_path, deck, tmp_path, plans=[plan], slides=slides)
+    s = Presentation(out).slides[0]
+    body = next(sh for sh in s.placeholders if sh.placeholder_format.idx == 1)
+    assert "Body text the AI put" in body.text_frame.text

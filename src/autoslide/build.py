@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -10,7 +10,7 @@ from pptx.enum.text import MSO_AUTO_SIZE
 from pptx.util import Pt
 
 from .build_media import content_area
-from .fit import split_to_fit
+from .fit import INSET, measure_height, split_to_fit
 from .model import LINE_BREAK, Block, LayoutInfo, Paragraph, PlaceholderInfo, Run, SlidePlan, SourceSlide
 from .template import blank_from_template, read_layouts
 from .verify import normalize
@@ -131,45 +131,65 @@ def _remove_unused(slide, used: set[int]) -> None:
             ph._element.getparent().remove(ph._element)
 
 
-def _add_free_text(slide, paras: list[Paragraph], area, y_from_bottom: int, size_pt: float):
-    l, t, w, h = area
-    height = int(Pt(size_pt * 1.6)) * max(1, len(paras))
-    tb = slide.shapes.add_textbox(l, t + h - y_from_bottom - height, w, height)
+def _add_text_box(slide, paras: list[Paragraph], box, size_pt: float) -> None:
+    l, t, w, h = box
+    tb = slide.shapes.add_textbox(l, t, w, h)
     tb.text_frame.word_wrap = True
     write_paragraphs(tb.text_frame, paras, size_pt=size_pt)
-    return height
 
 
 _MEDIA_PH = {"picture": "picture", "table": "table", "chart": "chart"}
 _GAP = 91440  # 0.1 inch
 
 
-def _media_region(slide, phs: dict[int, PlaceholderInfo], area, used: set[int]):
-    """Vùng đặt hình: khung ảnh/bảng/biểu đồ của layout; nếu không có mà slide có chữ thân bài
-    thì thu hẹp ô chữ sang trái và dành phần phải cho hình; còn lại là cả vùng nội dung."""
-    box = next((p for p in phs.values() if p.kind in ("picture", "table", "chart")), None)
-    if box is not None:
-        return box.left, box.top, box.width, box.height
-    bodies = [phs[i] for i in used if phs[i].kind == "body"]
-    if not bodies:
-        return area
-    main = max(bodies, key=lambda p: p.width * p.height)
-    shape = _ph_shape(slide, main.idx)
-    text_w = int(main.width * 0.55)
-    shape.left, shape.top, shape.width, shape.height = main.left, main.top, text_w, main.height
-    return main.left + text_w + _GAP, main.top, main.width - text_w - _GAP, main.height
+def _single_into_placeholder(targets, phs: dict[int, PlaceholderInfo]) -> bool:
+    if len(targets) != 1:
+        return False
+    b, idx = targets[0]
+    ph = phs.get(idx)
+    return ph is not None and _MEDIA_PH.get(b.kind) == ph.kind
 
 
-def _place_media(slide, targets, phs: dict[int, PlaceholderInfo], area, used: set[int], media) -> None:
-    if len(targets) == 1:
+def _plan_geometry(targets, phs, area, main: PlaceholderInfo | None, main_has_text: bool,
+                   free_text: list[Paragraph], small_pt: float):
+    """Quyết định hình học TRƯỚC khi chia trang: ô thân bài hiệu dụng, vùng đặt hình, ô chữ phụ.
+    Trả (phs_hiệu_dụng, vùng_hình | None, ô_chữ_phụ | None)."""
+    eff = dict(phs)
+    region = None
+    if targets and not _single_into_placeholder(targets, phs):
+        box = next((p for p in phs.values() if p.kind in ("picture", "table", "chart")), None)
+        if box is not None:
+            region = (box.left, box.top, box.width, box.height)
+        elif main is not None and main_has_text:
+            text_w = int(main.width * 0.55)
+            eff[main.idx] = replace(main, width=text_w)
+            region = (main.left + text_w + _GAP, main.top, main.width - text_w - _GAP, main.height)
+        else:
+            region = area
+    free_box = None
+    if free_text:
+        l, t, w, h = (main.left, main.top, main.width, main.height) if main is not None else area
+        need = measure_height(free_text, w - INSET, small_pt) + _GAP
+        if main is not None and main_has_text:
+            m = eff[main.idx]
+            eff[main.idx] = replace(m, height=max(m.height - need - _GAP, m.height // 3))
+            top = m.top + eff[main.idx].height + _GAP
+        else:
+            top = t + h - need
+        free_box = (l, top, w, need)
+        if region is not None and region[1] + region[3] > top:
+            region = (region[0], region[1], region[2], max(top - _GAP - region[1], region[3] // 3))
+    return eff, region, free_box
+
+
+def _place_media(slide, targets, phs: dict[int, PlaceholderInfo], region, used: set[int], media) -> None:
+    if _single_into_placeholder(targets, phs):
         b, idx = targets[0]
-        ph = phs.get(idx)
-        if ph is not None and _MEDIA_PH.get(b.kind) == ph.kind:
-            media.place(slide, b, ph)
-            if b.kind == "picture":  # ảnh thay thế chính placeholder; bảng/biểu đồ là shape mới
-                used.add(idx)
-            return
-    l, t, w, h = _media_region(slide, phs, area, used)
+        media.place(slide, b, phs[idx])
+        if b.kind == "picture":  # ảnh thay thế chính placeholder; bảng/biểu đồ là shape mới
+            used.add(idx)
+        return
+    l, t, w, h = region
     n = len(targets)
     cols = math.ceil(math.sqrt(n * (w / h if h else 1) / (4 / 3)))
     cols = max(1, min(n, cols))
@@ -253,6 +273,10 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
                 unplaced_labels = label_paras
             prev_label = label
 
+        main = max((p for p in layout.placeholders if p.kind == "body"),
+                   key=lambda p: p.width * p.height, default=None)
+        small_pt = body_pt * 0.6
+
         # gom khối theo placeholder
         groups: dict[int, list[Paragraph]] = {}
         media_targets: list[tuple[Block, int]] = []
@@ -269,8 +293,10 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
                 media_targets.append((b, pl.placeholder_idx))
                 continue
             if pl.placeholder_idx == -1 or pl.placeholder_idx not in phs:
-                free_text += paras_of(b.id)
-                continue
+                if roles.get(b.id) in ("citation", "caption") or main is None:
+                    free_text += paras_of(b.id)
+                    continue
+                pl = pl.model_copy(update={"placeholder_idx": main.idx})
             if phs[pl.placeholder_idx].kind == "title":
                 title_paras += paras_of(b.id)
             target = groups_after if after else groups
@@ -278,10 +304,13 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
             if b.id == split_at:
                 after = True
 
+        main_has_text = main is not None and (main.idx in groups or main.idx in groups_after)
+        eff, region, free_box = _plan_geometry(media_targets if media is not None else [], phs, area,
+                                               main, main_has_text, free_text, small_pt)
         title_idx = next((i for i, p in phs.items() if p.kind == "title"), None)
-        pages, overflow = _paginate(groups, phs, result, src.no)
+        pages, overflow = _paginate(groups, eff, result, src.no)
         if groups_after:
-            more, over2 = _paginate(groups_after, phs, result, src.no)
+            more, over2 = _paginate(groups_after, eff, result, src.no)
             overflow |= over2
             pages += more
         if title_idx is not None:
@@ -298,12 +327,15 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
                 if shape is None or not paras:
                     continue
                 write_paragraphs(shape.text_frame, paras)
+                if eff[idx] is not phs[idx]:
+                    g = eff[idx]
+                    shape.left, shape.top, shape.width, shape.height = g.left, g.top, g.width, g.height
                 used.add(idx)
             if k == 0:
                 if media_targets and media is None:
                     result.flagged += [(src.no, NO_MEDIA_MSG)] * len(media_targets)
                 elif media_targets:
-                    _place_media(slide, media_targets, phs, area, used, media)
+                    _place_media(slide, media_targets, phs, region, used, media)
                     result.flagged += [(src.no, HANDMADE_MSG) for b, _ in media_targets
                                        if b.kind in ("group", "chart")]
                     result.flagged += [(src.no, OBJECT_MSG) for b, _ in media_targets if b.kind == "other"]
@@ -312,11 +344,11 @@ def build_deck(template: Path, source: list[SourceSlide], plans: list[SlidePlan]
                 if img is not None and pic_ph is not None:
                     _insert_extra_image(slide, pic_ph, img, prs.slide_height)
                     used.add(pic_ph.idx)
-                bottom = 0
-                if free_text:
-                    bottom += _add_free_text(slide, free_text, area, bottom, body_pt * 0.6)
+                if free_box is not None:
+                    _add_text_box(slide, free_text, free_box, small_pt)
                 if unplaced_labels:
-                    _add_free_text(slide, unplaced_labels, (area[0], 0, area[2], area[1]), 0, body_pt * 0.6)
+                    lh = measure_height(unplaced_labels, area[2] - INSET, small_pt) + _GAP
+                    _add_text_box(slide, unplaced_labels, (area[0], max(0, area[1] - lh), area[2], lh), small_pt)
                 _write_notes(slide, notes.get(src.no, src.notes))
             else:
                 _write_notes(slide, [])
