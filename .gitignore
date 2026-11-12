@@ -9,3 +9,6 @@ promt.txt
 samples/
 private/
 .superpowers/
+__pycache__/
+*.egg-info/
+.pytest_cache/
