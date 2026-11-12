@@ -112,7 +112,12 @@ class MediaPlacer:
                     node.set(attr, done[rid])
                     continue
                 rel = src_slide.part.rels.get(rid)
-                if rel is None or rel.is_external:
+                if rel is None:
+                    continue
+                if rel.is_external:  # link ngoài (hyperlink): tạo lại quan hệ ngoài trên slide mới
+                    new_rid = slide.part.rels.get_or_add_ext_rel(rel.reltype, rel.target_ref)
+                    done[rid] = new_rid
+                    node.set(attr, new_rid)
                     continue
                 part = rel.target_part
                 if "image" in rel.reltype:

@@ -166,7 +166,8 @@ def _place_media(slide, targets, phs: dict[int, PlaceholderInfo], area, used: se
         ph = phs.get(idx)
         if ph is not None and _MEDIA_PH.get(b.kind) == ph.kind:
             media.place(slide, b, ph)
-            used.add(idx)
+            if b.kind == "picture":  # ảnh thay thế chính placeholder; bảng/biểu đồ là shape mới
+                used.add(idx)
             return
     l, t, w, h = _media_region(slide, phs, area, used)
     n = len(targets)

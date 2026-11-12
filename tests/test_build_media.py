@@ -199,3 +199,44 @@ def test_verify_catches_dropped_smartart(template_path, tmp_path):
     res = build_deck(template_path, slides, [fallback_plan(slides[0], read_layouts(template_path))], out)
     check = verify_text(deck, out, dropped=res.dropped_texts, allowed_suffixes=(), split_pieces=res.split_pieces)
     assert "Step A" in check.missing
+
+
+def test_hyperlink_inside_group_survives(template_path, tmp_path):
+    from autoslide.analyze import fallback_plan
+    deck = make_old_deck(tmp_path / "h.pptx")
+    prs = Presentation(deck)
+    grp = next(sh for sh in prs.slides[5].shapes if sh.shape_type == 6)
+    tb = grp.shapes.add_textbox(Inches(7), Inches(4), Inches(2), Inches(0.5))
+    run = tb.text_frame.paragraphs[0].add_run()
+    run.text = "link"
+    run.hyperlink.address = "https://example.org/x"
+    prs.save(deck)
+    out, _ = _build(template_path, deck, tmp_path)
+    s = _slide_titled(out, "Hand drawn chart")
+    links = [el.get(R + "id") for el in s._element.iter(A + "hlinkClick")]
+    assert links
+    for rid in links:
+        rel = s.part.rels[rid]
+        assert rel.is_external and rel.target_ref == "https://example.org/x"
+
+
+def test_table_into_table_placeholder_leaves_no_empty_placeholder(tmp_path, old_deck_path):
+    from fixtures_builder import make_template
+    from autoslide.analyze import fallback_plan
+    tpl = make_template(tmp_path / "tbl.pptx")
+    prs = Presentation(tpl)
+    layout = prs.slide_layouts[1]
+    body = next(ph for ph in layout.placeholders if ph.placeholder_format.idx == 1)
+    body._element.find(".//" + P + "ph").set("type", "tbl")
+    prs.save(tpl)
+    slides = extract_deck(old_deck_path)
+    layouts = read_layouts(tpl)
+    plan = fallback_plan(slides[3], layouts)
+    assert any(p.kind == "table" for p in layouts[plan.layout_index].placeholders)
+    out = tmp_path / "o.pptx"
+    build_deck(tpl, [slides[3]], [plan], out, media=MediaPlacer(Presentation(old_deck_path)))
+    s = Presentation(out).slides[0]
+    tables = [sh for sh in s.shapes if getattr(sh, "has_table", False) and sh.has_table]
+    assert len(tables) == 1
+    assert not [ph for ph in s.placeholders if ph.placeholder_format.type is not None
+                and "TABLE" in str(ph.placeholder_format.type)]
