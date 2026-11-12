@@ -1,0 +1,96 @@
+from fixtures_builder import make_template
+from plans import fixture_plans
+from autoslide.ai.base import LLMError
+from autoslide.ai.fake import FakeLLM
+from autoslide.analyze import (fallback_plan, pick_section_layout, plan_slide,
+                               slide_payload, validate_plan)
+from autoslide.extract import extract_deck
+from autoslide.model import BlockRole, Placement, SlidePlan
+from autoslide.template import read_layouts
+
+
+def _ctx(template_path, old_deck_path):
+    return extract_deck(old_deck_path), read_layouts(template_path)
+
+
+def test_plan_slide_accepts_valid_ai_plan(template_path, old_deck_path):
+    slides, layouts = _ctx(template_path, old_deck_path)
+    good = fixture_plans()[1]
+    llm = FakeLLM([good])
+    plan, used_fallback = plan_slide(llm, slides[1], layouts)
+    assert plan == good and used_fallback is False and len(llm.calls) == 1
+
+
+def test_plan_slide_retries_then_succeeds(template_path, old_deck_path):
+    slides, layouts = _ctx(template_path, old_deck_path)
+    bad = fixture_plans()[1].model_copy(deep=True)
+    bad.placements.append(Placement(block_id="s2b99", placeholder_idx=1))
+    llm = FakeLLM([bad, fixture_plans()[1]])
+    plan, used_fallback = plan_slide(llm, slides[1], layouts)
+    assert used_fallback is False and len(llm.calls) == 2
+    assert "s2b99" in llm.calls[1][1]
+
+
+def test_plan_slide_falls_back_after_retries(template_path, old_deck_path):
+    slides, layouts = _ctx(template_path, old_deck_path)
+    llm = FakeLLM([LLMError("x"), {"nonsense": 1}, LLMError("y")])
+    plan, used_fallback = plan_slide(llm, slides[1], layouts)
+    assert used_fallback is True
+    assert validate_plan(plan, slides[1], layouts) == []
+
+
+def test_ai_cannot_drop_content_as_footer(template_path, old_deck_path):
+    slides, layouts = _ctx(template_path, old_deck_path)
+    plan = fixture_plans()[1].model_copy(deep=True)
+    plan.roles = [r if r.block_id != "s2b3" else BlockRole(block_id="s2b3", role="footer")
+                  for r in plan.roles]
+    plan.placements = [p for p in plan.placements if p.block_id != "s2b3"]
+    assert validate_plan(plan, slides[1], layouts)
+
+
+def test_unplaced_body_is_error(template_path, old_deck_path):
+    slides, layouts = _ctx(template_path, old_deck_path)
+    plan = fixture_plans()[1].model_copy(deep=True)
+    plan.placements = [p for p in plan.placements if p.block_id != "s2b3"]
+    assert validate_plan(plan, slides[1], layouts)
+
+
+def test_media_into_text_placeholder_is_error(template_path, old_deck_path):
+    slides, layouts = _ctx(template_path, old_deck_path)
+    plan = fixture_plans()[3].model_copy(deep=True)
+    plan.placements = [Placement(block_id=p.block_id, placeholder_idx=1 if p.block_id == "s4b3" else p.placeholder_idx)
+                       for p in plan.placements]
+    assert validate_plan(plan, slides[3], layouts)
+
+
+def test_fixture_plans_are_valid(template_path, old_deck_path):
+    slides, layouts = _ctx(template_path, old_deck_path)
+    for s, p in zip(slides, fixture_plans()):
+        assert validate_plan(p, s, layouts) == [], s.no
+
+
+def test_fallback_plan_ignores_layout_names(tmp_path, old_deck_path):
+    names = [f"Bố cục {i}" for i in range(10)] + ["Google Shape;12"]
+    tpl = make_template(tmp_path / "weird.pptx", layout_names=names)
+    slides, layouts = extract_deck(old_deck_path), read_layouts(tpl)
+    for s in slides:
+        plan = fallback_plan(s, layouts)
+        assert validate_plan(plan, s, layouts) == [], (s.no, validate_plan(plan, s, layouts))
+    p2 = fallback_plan(slides[1], layouts)
+    roles = {r.block_id: r.role for r in p2.roles}
+    assert roles["s2b1"] == "section_label" and roles["s2b2"] == "title"
+    assert roles["s2b4"] == "citation" and roles["s2b5"] == "footer"
+    p5 = fallback_plan(slides[4], layouts)
+    assert any(ph.kind == "picture" for ph in layouts[p5.layout_index].placeholders)
+
+
+def test_pick_section_layout(template_path):
+    layouts = read_layouts(template_path)
+    assert layouts[pick_section_layout(layouts)].name == "Section Header"
+
+
+def test_payload_truncates_text(old_deck_path):
+    s3 = extract_deck(old_deck_path)[2]
+    payload = slide_payload(s3)
+    assert all(len(b["text"]) <= 200 for b in payload["blocks"])
+    assert {b["id"] for b in payload["blocks"]} == {b.id for b in s3.blocks}
