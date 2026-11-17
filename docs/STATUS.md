@@ -1,21 +1,25 @@
 # STATUS — đọc file này đầu tiên mỗi phiên
 
-Cập nhật: 2026-11-17 · Nhánh làm việc: `feat/restyle-engine` (chưa push; `main` trên GitHub chỉ có tài liệu)
+Cập nhật: 2026-11-17 (phiên 2) · Nhánh làm việc: `feat/restyle-engine` (chưa push; `main` trên GitHub chỉ có tài liệu)
 
 ## Đang ở đâu
-- Xong **bộ máy chế độ B "Làm đẹp slide cũ"** (CLI, chưa có web). 139 test pass (`python -m pytest -q`, ~2 phút; có test render cần LibreOffice).
-- Nghiệm thu trên bộ mẫu thật **chỉ bằng luật dự phòng (không AI)**: 30 slide gốc → 48 slide (gồm 5 slide chương), chữ khớp 100%, render không tràn.
-- Gemma thật (`gemma-4-31b-it`, đã xác minh tồn tại) chỉ mới thử với dữ liệu tự sinh: đúng nhưng chậm 40–75 s/slide; không xem được ảnh (để `supports_images=False`).
+- Sản phẩm cho **mọi đối tượng**; bộ mẫu `D:\File\ppt` chỉ để tham khảo (chủ dự án chốt 2026-11-17).
+- Xong **bộ máy chế độ B "Làm đẹp slide cũ"** (CLI, chưa có web). 143 test pass (`python -m pytest -q`, ~2 phút; có test render cần LibreOffice).
+- Phiên 2 sửa 3 lỗi: mất bảng nằm trong placeholder, chia slide ngay sau tiêu đề, đổ thân bài vào ô chữ nhỏ.
+- Bộ mẫu thật, luật dự phòng: **chữ khớp 100%**, nhưng **~12 slide tràn/đè chữ** (STATUS cũ ghi "không tràn" là sai). Nguyên nhân chính: đoán nhầm tiêu đề trên slide nhiều tầng → nhiều câu nhét vào ô tiêu đề; code chưa đo tràn ô tiêu đề. Xem `docs/sessions/2026-11-17_phien-2.md`.
+- Gemma thật (`gemma-4-31b-it`): demo bộ tự sinh ~3 phút/7 slide, chữ ĐẠT. Không xem được ảnh (`supports_images=False`).
 
 ## Chờ chủ dự án quyết (đừng tự làm)
-1. **Có gửi slide thật của bác sĩ lên Gemma free (Google có thể dùng dữ liệu) không?** Chưa đồng ý → mọi lần chạy AI chỉ dùng dữ liệu tự sinh.
-2. **Push nhánh `feat/restyle-engine` lên GitHub?** Phải hỏi trước.
-3. **Cho phép thu nhỏ chữ tối đa ~10%?** (hiện cấm hẳn; bản làm tay ~31 slide vs máy 43 slide nội dung).
+1. **Sửa chất lượng bộ máy trước (tiêu đề, tràn, đè chữ) hay làm web trước?** Đề xuất: sửa bộ máy trước.
+2. **Có gửi slide thật trong bộ mẫu lên Gemma free (Google có thể dùng dữ liệu) không?** Chưa đồng ý → mọi lần chạy AI chỉ dùng dữ liệu tự sinh.
+3. **Push nhánh `feat/restyle-engine` lên GitHub?** Phải hỏi trước.
+4. **Cho phép thu nhỏ chữ tối đa ~10%?** (hiện cấm hẳn).
 
-## Việc tiếp theo (theo thứ tự)
-1. Chạy demo CLI với Gemma trên bộ slide tự sinh (`scripts/accept_local.py --ai gemini --synthetic`) và cho chủ dự án xem.
-2. Kế hoạch 2: trang web (giao diện tiếng Việt, upload, hàng đợi, trang hướng dẫn lấy key, thư viện template, Docker) — viết plan trước.
-3. Chưa hỗ trợ: template nhiều slide master; chế độ A "Làm slide mới".
+## Việc tiếp theo (theo thứ tự, nếu chủ dự án chọn sửa bộ máy trước)
+1. Đoán tiêu đề: ưu tiên dòng ngắn ở trên cùng; khối nhiều đoạn không được làm `title`. Đo tràn ô tiêu đề, tràn thì đưa phần thừa xuống thân bài.
+2. Chữ viết tắt trình bày thành từng chữ cái lớn: không tách thành gạch đầu dòng riêng.
+3. Slide giữ bố cục sơ đồ đè lên chữ: tách vùng.
+4. Sau đó: Kế hoạch 2 trang web (viết plan trước); template nhiều master; chế độ A.
 
 ## Cách chạy nhanh
 - Cài: `pip install -e ".[dev]"`; key trong `.env` (xem `.env.example`; `.env` bị gitignore).
