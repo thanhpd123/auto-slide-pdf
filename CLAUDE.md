@@ -24,7 +24,22 @@ Trang web (giao diện **tiếng Việt**) giúp người **không biết gì v�
 7. Không sửa các file gốc trong `D:\File\ppt`.
 8. **Tuyệt đối không đưa bất cứ thứ gì của bác sĩ lên git hay GitHub**: slide, template của hội nghị, ảnh, kết quả, prompt có tên file, và cả **tên bài, tên hội nghị, tên bệnh viện, chữ hoặc số liệu trích từ slide** trong code, tài liệu, test, commit message. Test và ví dụ chỉ dùng dữ liệu tự tạo. Muốn thử bằng bộ mẫu thật thì đọc trực tiếp từ `D:\File\ppt` hoặc biến môi trường, không chép vào repo.
 
+## Làm việc nhiều phiên (bắt buộc)
+- **Đầu phiên:** đọc `docs/STATUS.md` trước tiên. Chỉ mở spec/plan/nhật ký cũ khi cần cho việc đang làm, và chỉ đọc đoạn liên quan.
+- **Cuối mỗi phiên, kể cả phiên ngắn hoặc bị dừng giữa chừng:**
+  1. Ghi `docs/sessions/YYYY-MM-DD_phien-N.md`, tối đa ~40 dòng: kết quả, quyết định của chủ dự án, quyết định kỹ thuật tự đưa ra, bài học, việc dở dang.
+  2. Cập nhật `docs/STATUS.md`: trạng thái, câu hỏi chờ chủ dự án, việc tiếp theo.
+  3. Commit cả hai.
+- Chủ dự án báo sắp tắt máy hoặc hết giờ thì **ghi tài liệu ngay** trước khi làm gì khác.
+- **Tiết kiệm token mà không giảm chất lượng:**
+  - Chạy test theo file hoặc `-k`. Chỉ chạy cả bộ (~2 phút) trước khi commit.
+  - Output dài thì ghi ra file rồi đọc phần cuối.
+  - Đọc file bằng offset/limit hoặc Grep, không đọc lại cả file vừa sửa.
+  - Patch dài thì ghi script ra thư mục nháp rồi chạy, tránh heredoc dài.
+  - Nghiệm thu bằng `scripts/accept_local.py`, không viết script mới.
+- Vẫn giữ kỷ luật: test hỏng trước rồi mới sửa (TDD). Xem ảnh render khi đụng tới bố cục.
+
 ## Cách làm việc với chủ dự án
-- Trả lời bằng **tiếng Việt**, ngắn gọn, ít thuật ngữ.
+- Trả lời bằng **tiếng Việt**, ngắn gọn, ít thuật ngữ, **không giải thích lan man**: nói kết quả, việc còn lại, câu cần chủ dự án trả lời.
 - Chủ dự án hay gõ tiếng Việt không dấu, nên hiểu theo ngữ cảnh.
 - Commit thì được. **Hỏi trước khi push** lên GitHub (`origin` = https://github.com/thanhpd123/auto-slide-pdf.git).
