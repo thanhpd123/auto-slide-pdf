@@ -90,6 +90,7 @@ class MediaPlacer:
     # --- chép XML ---
     def _copy_xml(self, slide, block, area) -> None:
         el = parse_xml(block.shape_xml)
+        _drop_placeholder(el)
         self._remap_rels(slide, self._src_slide(block), el)
         self._renumber_ids(slide, el)
         l, t, w, h = fit_box(block.width, block.height, area)
@@ -168,6 +169,24 @@ class MediaPlacer:
         for c in el.iter(qn("p:cNvPr")):
             c.set("id", str(nxt))
             nxt += 1
+
+
+def _drop_placeholder(el) -> None:
+    """Hình gốc nằm trong ô placeholder: bỏ dấu <p:ph> để bản chép là hình thường,
+    không bị dọn đi cùng các ô thừa và không lấy vị trí của ô trong layout mới."""
+    nv = next((c for c in el if c.tag.endswith("}nvGraphicFramePr") or c.tag.endswith("}nvSpPr")
+               or c.tag.endswith("}nvPicPr") or c.tag.endswith("}nvGrpSpPr")), None)
+    nv_pr = nv.find(qn("p:nvPr")) if nv is not None else None
+    ph = nv_pr.find(qn("p:ph")) if nv_pr is not None else None
+    if ph is None:
+        return
+    nv_pr.remove(ph)
+    sp_pr = el.find(qn("p:spPr"))
+    if sp_pr is not None and sp_pr.find(qn("a:xfrm")) is None:  # vị trí từng lấy từ layout cũ
+        xfrm = sp_pr.makeelement(qn("a:xfrm"), {})
+        xfrm.append(xfrm.makeelement(qn("a:off"), {"x": "0", "y": "0"}))
+        xfrm.append(xfrm.makeelement(qn("a:ext"), {"cx": "0", "cy": "0"}))
+        sp_pr.insert(0, xfrm)
 
 
 def _top_xfrm(el):

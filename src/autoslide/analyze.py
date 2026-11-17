@@ -76,6 +76,15 @@ def validate_plan(plan: SlidePlan, slide: SourceSlide, layouts: list[LayoutInfo]
             errs.append(f"{bid} must be placed exactly once (placed {n} times)")
     if plan.split_after_block_id and plan.split_after_block_id not in counts:
         errs.append(f"split_after_block_id {plan.split_after_block_id} is not a placed block")
+    elif plan.split_after_block_id:
+        order = [pl.block_id for pl in plan.placements
+                 if pl.block_id in blocks and roles.get(pl.block_id) not in ("footer", "section_label")]
+        cut = order.index(plan.split_after_block_id) + 1
+        if not any(roles.get(b) != "title" for b in order[:cut]):
+            errs.append("split_after_block_id: the first slide would hold only the title; "
+                        "split after a content block")
+        if not any(blocks[b].kind == "text" for b in order[cut:]):
+            errs.append("split_after_block_id: nothing would be left for the second slide; use null")
     return errs
 
 
@@ -180,6 +189,7 @@ def _place(slide: SourceSlide, roles: dict[str, str], layout: LayoutInfo) -> Sli
 # ---------- slide kiểu thẻ (nhiều ô xếp cột) ----------
 
 _CARD_ROLES = ("body", "stat", "caption", "subtitle")
+SMALL_FONT = 0.8  # ô có cỡ chữ < 80% ô thân bài lớn nhất = ô chú thích
 
 
 def _card_columns(slide: SourceSlide, roles: dict[str, str]) -> list[list[Block]] | None:
@@ -240,7 +250,10 @@ def _place_cards(slide: SourceSlide, roles: dict[str, str], layout: LayoutInfo,
 def _place_spread(slide: SourceSlide, roles: dict[str, str], layout: LayoutInfo) -> SlidePlan:
     """Rải chữ thân bài lần lượt qua các ô của layout (trên → dưới, trái → phải): ô đầy thì sang ô sau."""
     base = _place(slide, roles, layout)
-    bodies = sorted((p for p in layout.placeholders if p.kind == "body"), key=lambda p: (p.left, p.top))
+    biggest = max((p.font_pt for p in layout.placeholders if p.kind == "body"), default=0)
+    # bỏ ô chữ nhỏ (ô chú thích): đổ thân bài vào đó chẳng khác gì thu nhỏ chữ
+    bodies = sorted((p for p in layout.placeholders if p.kind == "body" and p.font_pt >= SMALL_FONT * biggest),
+                    key=lambda p: (p.left, p.top))
     if len(bodies) < 2:
         return base
     blocks = {b.id: b for b in slide.blocks}

@@ -12,7 +12,8 @@ The program has already analysed the slide and prepared numbered layout OPTIONS.
    citation (reference: authors, journal, year), stat (big highlighted number), footer (conference
    name + slide number only), other (pictures, tables, drawings). Never mark real content as footer.
 3. split_after_block_id: only if the slide clearly holds too much for one slide, the block after
-   which a second slide should start; otherwise null.
+   which a second slide should start (a content block, never the title or the last block);
+   otherwise null. The program already splits long text by itself, so null is usually right.
 4. image_query: only for a slide with little text and no table/drawing that would benefit from a
    photo, a short English Wikimedia Commons search query; otherwise null.
 Never rewrite any text. Return ONLY JSON matching the schema."""

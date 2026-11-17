@@ -311,3 +311,32 @@ def test_body_text_at_free_area_keeps_body_size(template_path, tmp_path):
     s = Presentation(out).slides[0]
     body = next(sh for sh in s.placeholders if sh.placeholder_format.idx == 1)
     assert "Body text the AI put" in body.text_frame.text
+
+
+def test_table_inside_placeholder_is_not_removed(template_path, tmp_path):
+    # bảng gốc nằm trong ô placeholder: bản chép không được bị dọn đi cùng các ô thừa
+    from fixtures_builder import _box
+    from autoslide.analyze import fallback_plan
+    prs = Presentation()
+    s = prs.slides.add_slide(prs.slide_layouts[1])
+    s.shapes.title.text = "Table in placeholder"
+    body = s.placeholders[1]
+    frame = s.shapes.add_table(2, 2, body.left, body.top, body.width, Inches(1))
+    body._element.getparent().remove(body._element)
+    nv_pr = frame._element.find(f"{P}nvGraphicFramePr").find(f"{P}nvPr")
+    nv_pr.insert(0, nv_pr.makeelement(f"{P}ph", {"idx": "10"}))
+    tbl = frame.table
+    for r in range(2):
+        for c in range(2):
+            tbl.cell(r, c).text = f"cell{r}{c}"
+    _box(s, 0.5, 6.6, 8, 0.5, ["Some body text"], size=18)
+    deck = tmp_path / "ph-table.pptx"
+    prs.save(deck)
+    slides = extract_deck(deck)
+    plans = [fallback_plan(slides[0], read_layouts(template_path))]
+    out, res = _build(template_path, deck, tmp_path, plans=plans, slides=slides)
+    check = verify_text(deck, out, dropped=res.dropped_texts, allowed_suffixes=(" (tiếp)",),
+                        split_pieces=res.split_pieces)
+    assert check.missing == []
+    copied = [sh for sh in Presentation(out).slides[0].shapes if sh.has_table]
+    assert len(copied) == 1 and not copied[0].is_placeholder

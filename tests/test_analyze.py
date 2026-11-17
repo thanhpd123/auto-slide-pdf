@@ -139,3 +139,38 @@ def test_big_number_with_unit_letter_is_stat_not_title():
               _text_block("s5b3", "people affected worldwide", 2300000, 16)]
     roles = _guess_roles(SourceSlide(no=5, blocks=blocks, notes=[], width=12192000, height=6858000))
     assert roles["s5b2"] == "stat" and roles["s5b1"] == "title"
+
+
+def test_split_after_title_is_rejected(template_path, old_deck_path):
+    # chia ngay sau tiêu đề thì slide đầu chỉ còn tiêu đề, không có nội dung
+    slides, layouts = _ctx(template_path, old_deck_path)
+    dense = slides[2]
+    plan = fallback_plan(dense, layouts)
+    title = next(r.block_id for r in plan.roles if r.role == "title")
+    plan = plan.model_copy(update={"split_after_block_id": title})
+    assert any("split" in e for e in validate_plan(plan, dense, layouts))
+
+
+def test_split_after_last_block_is_rejected(template_path, old_deck_path):
+    slides, layouts = _ctx(template_path, old_deck_path)
+    dense = slides[2]
+    plan = fallback_plan(dense, layouts)
+    last = plan.placements[-1].block_id
+    plan = plan.model_copy(update={"split_after_block_id": last})
+    assert any("split" in e for e in validate_plan(plan, dense, layouts))
+
+
+def test_options_never_put_body_into_small_font_box(template_path, old_deck_path):
+    # ô chú thích chữ nhỏ không được dùng để nhét thân bài cho ít slide (= thu nhỏ chữ)
+    from autoslide.analyze import candidates
+    slides, layouts = _ctx(template_path, old_deck_path)
+    dense = slides[2]
+    for plan in candidates(dense, layouts):
+        layout = layouts[plan.layout_index]
+        phs = {p.idx: p for p in layout.placeholders}
+        biggest = max(p.font_pt for p in layout.placeholders if p.kind == "body")
+        roles = {r.block_id: r.role for r in plan.roles}
+        for pl in plan.placements:
+            ph = phs.get(pl.placeholder_idx)
+            if roles[pl.block_id] == "body" and ph is not None and ph.kind == "body":
+                assert ph.font_pt >= 0.8 * biggest, (layout.name, pl)
