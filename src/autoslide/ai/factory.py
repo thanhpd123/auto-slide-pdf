@@ -9,9 +9,10 @@ from .base import LLM, LLMError
 _KEYS = {"gemini": "GEMINI_API_KEY", "claude": "ANTHROPIC_API_KEY"}
 
 
-def make_llm(kind: Literal["claude", "gemini"], model: str | None = None) -> LLM:
+def make_llm(kind: Literal["claude", "gemini"], model: str | None = None, api_key: str | None = None) -> LLM:
+    """`api_key`: key người dùng gửi kèm yêu cầu (trang web); không có thì lấy từ biến môi trường."""
     env = _KEYS[kind]
-    key = os.environ.get(env, "").strip()
+    key = (api_key or os.environ.get(env, "")).strip()
     if not key:
         raise LLMError(f"Chưa có key {kind.capitalize()} — đặt biến môi trường {env} (xem README)")
     if kind == "claude":

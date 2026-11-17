@@ -31,13 +31,33 @@ biến môi trường hệ thống (nếu có) được ưu tiên hơn. **Không
 | `ANTHROPIC_API_KEY` | Bản chất lượng cao hơn, dùng Claude bằng key của bạn |
 | `AUTOSLIDE_CLAUDE_MODEL` | Đổi model Claude (tuỳ chọn). Mặc định `claude-opus-5-5` |
 
-> **Chưa xác minh:** tên model `gemma-4-31b-it` và việc Gemma nhận ảnh qua Gemini API chưa được kiểm
-> tra bằng key thật. Hãy chạy thử một lần và sửa lại dòng này.
+> Đã chạy thử `gemma-4-31b-it` bằng key thật (2026-11-17). Gemma qua Gemini API chưa được dùng để xem ảnh.
 
 > **Quyền riêng tư:** ở bản miễn phí, Google có thể dùng dữ liệu gửi lên để cải thiện model của họ.
 > Đừng đưa thông tin nhận dạng bệnh nhân vào slide khi dùng bản miễn phí.
 
-## Cách dùng
+## Trang web (chạy trên máy)
+
+Cần Python (đã `pip install -e ".[dev]"`) và Node.js 20 trở lên.
+
+```bash
+cd web
+npm install      # lần đầu
+npm run dev
+```
+
+Mở http://localhost:5173. Lệnh này chạy cùng lúc máy xử lý Python (cổng 8000) và trang web (cổng 5173).
+Bản miễn phí chỉ bật khi `.env` có `GEMINI_API_KEY`. Key Claude người dùng dán trên trang chỉ đi kèm
+từng lần làm slide, máy chủ không lưu.
+
+| Biến môi trường | Mặc định | Ý nghĩa |
+|---|---|---|
+| `AUTOSLIDE_FREE_PER_DAY` | 5 | Số lần dùng bản miễn phí mỗi ngày cho mỗi địa chỉ IP |
+| `AUTOSLIDE_MAX_MB` | 200 | Dung lượng tối đa mỗi file tải lên |
+| `AUTOSLIDE_WORKERS` | 1 | Số bộ slide làm cùng lúc |
+| `AUTOSLIDE_JOBS_DIR` | thư mục tạm của hệ thống | Nơi giữ file tạm, tự xoá sau 24 giờ và khi khởi động lại |
+
+## Cách dùng bằng dòng lệnh
 
 ```bash
 python -m autoslide restyle --source slide-cu.pptx --template template.pptx --out ket-qua --ai gemini --pdf
