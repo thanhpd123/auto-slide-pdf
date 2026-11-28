@@ -26,6 +26,7 @@ _ALIASES = {"calibri": ["calibri", "carlito"], "cambria": ["cambria", "caladea"]
             "couriernew": ["cour", "couriernew", "liberationmono", "cousine"]}
 _FALLBACK = ["arial", "liberationsans", "arimo", "dejavusans"]
 _SENTENCE_END = re.compile(r"(?<=[.!?;])\s+")
+_CLAUSE_END = re.compile(r"(?<=[,:–—])\s+")
 
 
 def _norm(name: str) -> str:
@@ -153,3 +154,84 @@ def split_to_fit(paragraphs: list[Paragraph], ph: PlaceholderInfo) -> tuple[list
     pages = _pack(units, ph, merge=False)
     overflow = any(not fits(page, ph) for page in pages)
     return pages, overflow
+
+
+def _split_line_breaks(p: Paragraph) -> list[Paragraph]:
+    """Tách một đoạn tại các xuống dòng mềm (LINE_BREAK) thành nhiều đoạn nhỏ."""
+    out: list[Paragraph] = []
+    cur: list[Run] = []
+    for r in p.runs:
+        if r.text == LINE_BREAK:
+            if "".join(x.text for x in cur).strip():
+                out.append(Paragraph(runs=cur, level=p.level))
+            cur = []
+        else:
+            cur.append(r)
+    if "".join(x.text for x in cur).strip():
+        out.append(Paragraph(runs=cur, level=p.level))
+    return out or [p]
+
+
+def _split_by_regex(p: Paragraph, pattern: re.Pattern) -> list[Paragraph]:
+    text = p.text
+    cuts = [m.end() for m in pattern.finditer(text)]
+    bounds = [0] + cuts + [len(text)]
+    return [_slice_runs(p, a, b) for a, b in zip(bounds, bounds[1:]) if a < b]
+
+
+def _expand_title_units(paragraphs: list[Paragraph], ph: PlaceholderInfo,
+                        pattern: re.Pattern) -> list[tuple[int, Paragraph]]:
+    tagged: list[tuple[int, Paragraph]] = []
+    for idx, p in enumerate(paragraphs):
+        if fits([p], ph):
+            tagged.append((idx, p))
+            continue
+        sub = _split_line_breaks(p) if LINE_BREAK in p.text else [p]
+        for u in sub:
+            if fits([u], ph):
+                tagged.append((idx, u))
+            else:
+                for chunk in _pack(_split_by_regex(u, pattern), ph, merge=True):
+                    for piece in chunk:
+                        tagged.append((idx, piece))
+    return tagged
+
+
+def _pack_tagged(tagged: list[tuple[int, Paragraph]], ph: PlaceholderInfo) -> list[list[tuple[int, Paragraph]]]:
+    pages: list[list[tuple[int, Paragraph]]] = []
+    cur: list[tuple[int, Paragraph]] = []
+    for item in tagged:
+        trial = [p for _, p in cur] + [item[1]]
+        if cur and not fits(trial, ph):
+            pages.append(cur)
+            cur = [item]
+        else:
+            cur.append(item)
+    if cur:
+        pages.append(cur)
+    return pages
+
+
+def split_title_overflow(paragraphs: list[Paragraph], title_ph: PlaceholderInfo) -> tuple[list[Paragraph], list[Paragraph], dict[str, list[str]]]:
+    """Đo tràn ô tiêu đề; nếu tràn, giữ phần vừa ô tiêu đề và trả phần thừa để đưa xuống thân bài.
+    Trả (giữ_ở_tiêu_đề, phần_thừa, bảng_mảnh_đã_tách_cho_verify)."""
+    from .verify import normalize
+    if not paragraphs or fits(paragraphs, title_ph):
+        return paragraphs, [], {}
+    for pat in (_SENTENCE_END, _CLAUSE_END):
+        tagged = _expand_title_units(paragraphs, title_ph, pat)
+        pages = _pack_tagged(tagged, title_ph)
+        if len(pages) >= 2 and fits([p for _, p in pages[0]], title_ph):
+            keep = [p for _, p in pages[0]]
+            excess = [p for pg in pages[1:] for _, p in pg]
+            by_orig: dict[int, list[str]] = {}
+            for orig_idx, p in (item for pg in pages for item in pg):
+                by_orig.setdefault(orig_idx, []).append(p.text)
+            pieces: dict[str, list[str]] = {}
+            for orig_idx, orig_p in enumerate(paragraphs):
+                emitted = by_orig.get(orig_idx, [])
+                if len(emitted) > 1 or (emitted and normalize(emitted[0]) != normalize(orig_p.text)):
+                    pieces[normalize(orig_p.text)] = emitted
+            return keep, excess, pieces
+    # Một câu/đoạn quá dài không thể cắt nhỏ cho vừa ô tiêu đề → chuyển cả xuống thân bài
+    return [], list(paragraphs), {}

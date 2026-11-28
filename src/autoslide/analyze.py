@@ -8,7 +8,7 @@ from pydantic import BaseModel, ValidationError
 
 from .ai.base import LLM, LLMError
 from .extract import block_text
-from .fit import fits, split_to_fit
+from .fit import fits, split_title_overflow, split_to_fit
 from .model import LINE_BREAK, Block, BlockRole, LayoutInfo, Placement, PlaceholderInfo, SlidePlan, SourceSlide
 from .prompts import PLAN_CHOICE_SYSTEM
 
@@ -21,6 +21,15 @@ _LABEL = re.compile(r"^\d{1,2}\s*(?:[·\-–]|\.(?=\s))\s*[^\d\s]")
 _STAT = re.compile(r"^[<>≈~×x]?\s*\d[\d.,]*\s*(%|x|×|[A-Za-zÀ-ỹ]{1,5})?\+?$")
 _CITATION_YEAR = re.compile(r"(19|20)\d\d")
 _CITATION_MARK = re.compile(r";|:|et al", re.I)
+_SENTENCE_BREAK = re.compile(r"[.!?;]\s+")
+_ACRONYM_LETTER = re.compile(r"^[A-ZÀ-Ỹ][.:–-]?$")
+
+
+def is_acronym_letter(b: Block) -> bool:
+    """Khối chỉ chứa một chữ cái in hoa lớn (thường dùng để ghép chữ viết tắt)."""
+    if b.kind != "text" or len(b.paragraphs) != 1:
+        return False
+    return bool(_ACRONYM_LETTER.match(block_text(b).strip()))
 
 
 def is_footer_candidate(block: Block, slide: SourceSlide) -> bool:
@@ -125,16 +134,40 @@ def _guess_roles(slide: SourceSlide) -> dict[str, str]:
     for b in labels:
         if len(ok) != 1 or b is not ok[0]:
             roles[b.id] = "body"
-    cands =[b for b in slide.blocks if b.kind == "text" and roles[b.id] == "body"
-             and b.top < slide.height / 2]
+    cands = [b for b in slide.blocks if b.kind == "text" and roles[b.id] == "body"
+             and b.top < slide.height / 2 and _is_title_candidate(b)]
     if cands:
-        title = max(cands, key=lambda b: (b.font_pt or 0, -b.top))
+        if slide.no == 1:
+            title = max(cands, key=lambda b: (b.font_pt or 0, -b.top))
+        else:
+            top_band = [b for b in cands if b.top <= 0.22 * slide.height]
+            pool = top_band if any((b.font_pt or 0) >= 14 for b in top_band) else cands
+            title = max(pool, key=_title_key)
         roles[title.id] = "title"
         if slide.no == 1:
-            for b in cands:
-                if b.id != title.id and len(block_text(b)) <= 80:
+            for b in slide.blocks:
+                if (b.kind == "text" and roles[b.id] == "body"
+                        and b.top < slide.height / 2 and len(block_text(b)) <= 80):
                     roles[b.id] = "subtitle"
     return roles
+
+
+def _is_title_candidate(b: Block) -> bool:
+    """Tiêu đề phải là khối 1 đoạn, không quá dài, không phải 1 chữ cái viết tắt và không gồm nhiều câu văn."""
+    if len(b.paragraphs) != 1:
+        return False
+    t = block_text(b).strip()
+    if not t or len(t) > 140 or _ACRONYM_LETTER.match(t):
+        return False
+    if len(_SENTENCE_BREAK.findall(t)) >= 2:
+        return False
+    return True
+
+
+def _title_key(b: Block) -> tuple[bool, float, int]:
+    t = block_text(b).strip()
+    short_heading = len(t) <= 90 and not _SENTENCE_BREAK.search(t)
+    return (short_heading, b.font_pt or 0, -b.top)
 
 
 def _choose_layout(slide: SourceSlide, roles: dict[str, str], layouts: list[LayoutInfo]) -> LayoutInfo:
@@ -205,6 +238,11 @@ def _card_columns(slide: SourceSlide, roles: dict[str, str]) -> list[list[Block]
             cols.append([b])
     if len(cols) < 2:
         return None
+    # Không tách cột nếu đây là danh sách chữ viết tắt (cột chữ cái lớn cạnh cột giải thích, hoặc hàng chữ cái đơn)
+    if all(len(c) == 1 and is_acronym_letter(c[0]) for c in cols):
+        return None
+    if len(cols) == 2 and sum(is_acronym_letter(b) for b in cols[0]) >= max(2, len(cols[0]) * 0.7):
+        return None
     return [sorted(c, key=lambda b: b.top) for c in cols]
 
 
@@ -261,12 +299,26 @@ def _place_spread(slide: SourceSlide, roles: dict[str, str], layout: LayoutInfo)
                if blocks[pl.block_id].kind == "text" and roles[pl.block_id] in _CARD_ROLES]
     where: dict[str, int] = {}
     k, current = 0, []
-    for bid in movable:
+    i = 0
+    while i < len(movable):
+        bid = movable[i]
+        # Giữ chữ cái viết tắt đi cùng khối giải thích kế tiếp trên cùng một ô
+        if (i + 1 < len(movable) and is_acronym_letter(blocks[bid])
+                and not is_acronym_letter(blocks[movable[i + 1]])):
+            pair = [bid, movable[i + 1]]
+            paras = blocks[pair[0]].paragraphs + blocks[pair[1]].paragraphs
+            while k < len(bodies) - 1 and current and not fits(current + paras, bodies[k]):
+                k, current = k + 1, []
+            where[pair[0]] = where[pair[1]] = bodies[k].idx
+            current = current + paras
+            i += 2
+            continue
         paras = blocks[bid].paragraphs
         while k < len(bodies) - 1 and current and not fits(current + paras, bodies[k]):
             k, current = k + 1, []
         where[bid] = bodies[k].idx
         current = current + paras
+        i += 1
     placements = [Placement(block_id=p.block_id, placeholder_idx=where.get(p.block_id, p.placeholder_idx))
                   for p in base.placements]
     return base.model_copy(update={"placements": placements})
@@ -289,8 +341,15 @@ def _place_drawing(slide: SourceSlide, roles: dict[str, str], layout: LayoutInfo
     blocks = {b.id: b for b in slide.blocks}
     keep = {bid for bid, b in blocks.items()
             if b.kind in MEDIA or (b.kind == "text" and roles[bid] in _CARD_ROLES)}
-    placements = [Placement(block_id=p.block_id, placeholder_idx=DRAWING if p.block_id in keep else p.placeholder_idx)
-                  for p in base.placements]
+    placements = [
+        Placement(
+            block_id=p.block_id,
+            placeholder_idx=DRAWING if p.block_id in keep else (
+                -1 if roles.get(p.block_id) in ("citation", "caption") else p.placeholder_idx
+            ),
+        )
+        for p in base.placements
+    ]
     return base.model_copy(update={"placements": placements})
 
 
@@ -347,14 +406,25 @@ def _options(slide: SourceSlide, layouts: list[LayoutInfo],
 
 def estimated_pages(plan: SlidePlan, slide: SourceSlide, layouts: list[LayoutInfo]) -> tuple[int, int]:
     """(số đoạn không chia nổi, số slide cần dùng) khi đổ chữ theo phương án này."""
-    phs = {p.idx: p for p in layouts[plan.layout_index].placeholders}
+    layout = layouts[plan.layout_index]
+    phs = {p.idx: p for p in layout.placeholders}
     blocks = {b.id: b for b in slide.blocks}
     groups: dict[int, list] = {}
+    title_paras: list = []
+    title_ph = next((p for p in layout.placeholders if p.kind == "title"), None)
+    main = _best_body(layout)
     for pl in plan.placements:
         b = blocks.get(pl.block_id)
         ph = phs.get(pl.placeholder_idx)
-        if b is not None and b.kind == "text" and ph is not None and ph.kind == "body":
-            groups.setdefault(ph.idx, []).extend(b.paragraphs)
+        if b is not None and b.kind == "text" and ph is not None:
+            if ph.kind == "body":
+                groups.setdefault(ph.idx, []).extend(b.paragraphs)
+            elif ph.kind == "title":
+                title_paras.extend(b.paragraphs)
+    if title_ph is not None and title_paras:
+        _, excess, _ = split_title_overflow(title_paras, title_ph)
+        if excess and main is not None:
+            groups[main.idx] = excess + groups.get(main.idx, [])
     pages, stuck = 1, 0
     for idx, paras in groups.items():
         if fits(paras, phs[idx]):

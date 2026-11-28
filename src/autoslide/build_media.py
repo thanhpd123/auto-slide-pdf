@@ -144,8 +144,8 @@ class MediaPlacer:
         blocks = sorted(blocks, key=lambda b: b.kind == "text")  # hình trước, chữ đè lên trên
         l0 = min(b.left for b in blocks)
         t0 = min(b.top for b in blocks)
-        w0 = max(b.left + b.width for b in blocks) - l0
-        h0 = max(b.top + b.height for b in blocks) - t0
+        w0 = max(1, max(b.left + b.width for b in blocks) - l0)
+        h0 = max(1, max(b.top + b.height for b in blocks) - t0)
         l, t, w, h = fit_box(w0, h0, area)
         grp = parse_xml(
             '<p:grpSp xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
@@ -157,6 +157,7 @@ class MediaPlacer:
             if not b.shape_xml:
                 continue
             child = parse_xml(b.shape_xml)
+            _drop_placeholder(child, b)
             self._remap_rels(slide, self._src_slide(b), child)
             grp.append(child)
         self._renumber_ids(slide, grp)
@@ -171,7 +172,7 @@ class MediaPlacer:
             nxt += 1
 
 
-def _drop_placeholder(el) -> None:
+def _drop_placeholder(el, block=None) -> None:
     """Hình gốc nằm trong ô placeholder: bỏ dấu <p:ph> để bản chép là hình thường,
     không bị dọn đi cùng các ô thừa và không lấy vị trí của ô trong layout mới."""
     nv = next((c for c in el if c.tag.endswith("}nvGraphicFramePr") or c.tag.endswith("}nvSpPr")
@@ -181,12 +182,32 @@ def _drop_placeholder(el) -> None:
     if ph is None:
         return
     nv_pr.remove(ph)
+    x = str(block.left) if block is not None else "0"
+    y = str(block.top) if block is not None else "0"
+    cx = str(block.width) if block is not None else "0"
+    cy = str(block.height) if block is not None else "0"
+    if el.tag == qn("p:graphicFrame"):
+        xfrm = el.find(qn("p:xfrm"))
+        if xfrm is None:
+            xfrm = el.makeelement(qn("p:xfrm"), {})
+            xfrm.append(xfrm.makeelement(qn("a:off"), {"x": x, "y": y}))
+            xfrm.append(xfrm.makeelement(qn("a:ext"), {"cx": cx, "cy": cy}))
+            el.insert(1, xfrm)
+        return
     sp_pr = el.find(qn("p:spPr"))
-    if sp_pr is not None and sp_pr.find(qn("a:xfrm")) is None:  # vị trí từng lấy từ layout cũ
-        xfrm = sp_pr.makeelement(qn("a:xfrm"), {})
-        xfrm.append(xfrm.makeelement(qn("a:off"), {"x": "0", "y": "0"}))
-        xfrm.append(xfrm.makeelement(qn("a:ext"), {"cx": "0", "cy": "0"}))
-        sp_pr.insert(0, xfrm)
+    if sp_pr is not None:
+        if sp_pr.find(qn("a:xfrm")) is None:  # vị trí từng lấy từ layout cũ
+            xfrm = sp_pr.makeelement(qn("a:xfrm"), {})
+            xfrm.append(xfrm.makeelement(qn("a:off"), {"x": x, "y": y}))
+            xfrm.append(xfrm.makeelement(qn("a:ext"), {"cx": cx, "cy": cy}))
+            sp_pr.insert(0, xfrm)
+        if el.tag == qn("p:sp") and sp_pr.find(qn("a:prstGeom")) is None and sp_pr.find(qn("a:custGeom")) is None:
+            c_nv_sp = nv.find(qn("p:cNvSpPr")) if nv is not None else None
+            if c_nv_sp is not None and c_nv_sp.get("txBox") != "1":
+                c_nv_sp.set("txBox", "1")
+            geom = sp_pr.makeelement(qn("a:prstGeom"), {"prst": "rect"})
+            geom.append(geom.makeelement(qn("a:avLst"), {}))
+            sp_pr.append(geom)
 
 
 def _top_xfrm(el):

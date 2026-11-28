@@ -59,6 +59,7 @@ class TextCheck:
 def verify_text(source: Path, output: Path, *, dropped: set[str],
                 allowed_suffixes: tuple[str, ...],
                 split_pieces: dict[str, list[str]] | None = None,
+                joined_pieces: dict[str, list[str]] | None = None,
                 allowed_extra: set[str] | None = None,
                 expected: set[str] | None = None) -> TextCheck:
     """So chữ file kết quả với file nguồn (hoặc với tập `expected` khi đã dịch)."""
@@ -68,16 +69,33 @@ def verify_text(source: Path, output: Path, *, dropped: set[str],
         s = normalize(suf)
         out = {t[: -len(s)].rstrip() if s and t.endswith(s) and t not in src else t for t in out}
     dropped_n = {normalize(d) for d in dropped}
+    joined_orig_used: set[str] = set()
+    joined_out_used: set[str] = set()
+    for joined_raw, parts_raw in (joined_pieces or {}).items():
+        jn = normalize(joined_raw)
+        parts = [normalize(x) for x in parts_raw if normalize(x)]
+        if len(parts) < 2 or not all(p in src for p in parts):
+            continue
+        if jn != " ".join(parts) and jn != "".join(parts):
+            continue
+        if jn in out:
+            joined_orig_used |= set(parts)
+            joined_out_used.add(jn)
+        else:
+            sp = [normalize(x) for x in (split_pieces or {}).get(jn, []) if normalize(x)]
+            if sp and all(x in out for x in sp):
+                joined_orig_used |= set(parts)
+                joined_out_used |= set(sp)
     pieces_used: set[str] = set()
     missing = []
-    for t in sorted(src - out - dropped_n):
+    for t in sorted(src - out - dropped_n - joined_orig_used):
         pieces = [normalize(x) for x in (split_pieces or {}).get(t, [])]
         pieces = [x for x in pieces if x]
         if pieces and all(x in out for x in pieces):
             pieces_used |= set(pieces)
             continue
         missing.append(t)
-    extra = sorted(out - src - pieces_used - {normalize(x) for x in (allowed_extra or set())})
+    extra = sorted(out - src - pieces_used - joined_out_used - {normalize(x) for x in (allowed_extra or set())})
     return TextCheck(missing=missing, extra=extra)
 
 

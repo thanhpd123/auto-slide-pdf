@@ -172,7 +172,7 @@ def restyle(source: Path, template: Path, out_dir: Path, llm: LLM, options: Opti
                            media=MediaPlacer(Presentation(str(source))), extra_images=chosen, tight=tight)
         progress("Đang kiểm tra chữ…")
         check = verify_text(source, out_pptx, dropped=built.dropped_texts, allowed_suffixes=(cont_suffix,),
-                            split_pieces=built.split_pieces,
+                            split_pieces=built.split_pieces, joined_pieces=built.joined_pieces,
                             allowed_extra={c.credit_line for c in chosen.values()}, expected=expected)
         overflowing: set[int] = set()
         render_flags: list[tuple[int, str]] = []
